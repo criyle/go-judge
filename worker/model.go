@@ -49,6 +49,9 @@ type Request struct {
 	RequestID   string
 	Cmd         []Cmd
 	PipeMapping []PipeMap
+
+	// IdleLimit is the maximum period without pipe or CPU progress for the group.
+	IdleLimit time.Duration
 }
 
 // Result defines single command response
@@ -64,6 +67,8 @@ type Result struct {
 	Files      map[string]*os.File
 	FileIDs    map[string]string
 	FileError  []FileError
+
+	TerminationReason string
 }
 
 // Response defines worker response for single request

@@ -21,6 +21,7 @@ import (
 
 	"github.com/criyle/go-judge/cmd/go-judge/config"
 	grpcexecutor "github.com/criyle/go-judge/cmd/go-judge/grpc_executor"
+	"github.com/criyle/go-judge/cmd/go-judge/model"
 	restexecutor "github.com/criyle/go-judge/cmd/go-judge/rest_executor"
 	"github.com/criyle/go-judge/cmd/go-judge/version"
 	wsexecutor "github.com/criyle/go-judge/cmd/go-judge/ws_executor"
@@ -74,7 +75,7 @@ func main() {
 	b, builderParam := newEnvBuilder(conf)
 	envPool := newEnvPool(b, conf.EnableMetrics)
 	prefork(envPool, conf.PreFork)
-	work := newWorker(conf, envPool, fs)
+	work := newWorker(conf, envPool, fs, builderParam)
 	work.Start()
 	logger.Info("Worker stated ",
 		zap.Int("parallelism", conf.Parallelism),
@@ -552,7 +553,7 @@ func newEnvPool(b pool.EnvBuilder, enableMetrics bool) worker.EnvironmentPool {
 	return p
 }
 
-func newWorker(conf *config.Config, envPool worker.EnvironmentPool, fs filestore.FileStore) worker.Worker {
+func newWorker(conf *config.Config, envPool worker.EnvironmentPool, fs filestore.FileStore, builderParam map[string]any) worker.Worker {
 	w := worker.New(worker.Config{
 		FileStore:             fs,
 		EnvironmentPool:       envPool,
@@ -565,6 +566,7 @@ func newWorker(conf *config.Config, envPool worker.EnvironmentPool, fs filestore
 		OpenFileLimit:         uint64(conf.OpenFileLimit),
 		ExecObserver:          execObserve,
 		CPUSets:               conf.Cpuset,
+		DisableIdleLimit:      !model.SupportsIdleLimit(builderParam),
 	})
 	if conf.EnableMetrics {
 		w = newMetricsWorker(w)
@@ -590,7 +592,7 @@ func newForceGCWorker(conf *config.Config) {
 	}()
 }
 
-func generateHandleVersion(_ *config.Config, _ map[string]any) func(*gin.Context) {
+func generateHandleVersion(_ *config.Config, builderParam map[string]any) func(*gin.Context) {
 	return func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"buildVersion":      version.Version,
@@ -607,6 +609,7 @@ func generateHandleVersion(_ *config.Config, _ map[string]any) func(*gin.Context
 			"pipeProxyZeroCopy": true,
 			"fixSymlinkEscape":  true,
 			"exitOrder":         true,
+			"idleLimit":         model.SupportsIdleLimit(builderParam),
 		})
 	}
 }
@@ -624,6 +627,7 @@ func generateHandleConfig(conf *config.Config, builderParam map[string]any) func
 			"pipeProxyZeroCopy": true,
 			"fixSymlinkEscape":  true,
 			"exitOrder":         true,
+			"idleLimit":         model.SupportsIdleLimit(builderParam),
 			"fileStorePath":     conf.Dir,
 			"runnerConfig":      builderParam,
 		})

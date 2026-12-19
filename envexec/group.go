@@ -47,6 +47,9 @@ type Pipe struct {
 
 	// Disable no copy on Linux
 	DisableZeroCopy bool
+
+	// Activity, when set, observes progress through a monitored proxy.
+	Activity *PipeActivity `json:"-"`
 }
 
 // Run starts the cmd and returns exec results

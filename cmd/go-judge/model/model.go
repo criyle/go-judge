@@ -82,6 +82,7 @@ type Request struct {
 	RequestID   string    `json:"requestId"`
 	Cmd         []Cmd     `json:"cmd"`
 	PipeMapping []PipeMap `json:"pipeMapping"`
+	IdleLimit   uint64    `json:"idleLimit,omitempty"`
 }
 
 // Status offers JSON marshal for envexec.Status
@@ -126,6 +127,8 @@ type Result struct {
 	FileIDs    map[string]string `json:"fileIds,omitempty"`
 	FileError  []FileError       `json:"fileError,omitempty"`
 
+	TerminationReason string `json:"terminationReason,omitempty"`
+
 	files []string
 	Buffs map[string][]byte `json:"-"`
 }
@@ -160,7 +163,11 @@ func (r Result) String() string {
 	for k, v := range r.Files {
 		d.Files[k] = "len:" + strconv.Itoa(len(v))
 	}
-	return fmt.Sprintf("%+v", d)
+	s := fmt.Sprintf("%+v", d)
+	if r.TerminationReason != "" {
+		s += " TerminationReason:" + r.TerminationReason
+	}
+	return s
 }
 
 // Response defines worker response for single request
@@ -238,6 +245,7 @@ func ConvertResponse(r worker.Response, mmap bool) (ret Response, err error) {
 // ConvertRequest converts json request into worker request
 func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 	req := &worker.Request{
+		IdleLimit:   time.Duration(r.IdleLimit),
 		RequestID:   r.RequestID,
 		Cmd:         make([]worker.Cmd, 0, len(r.Cmd)),
 		PipeMapping: make([]worker.PipeMap, 0, len(r.PipeMapping)),
@@ -251,6 +259,9 @@ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 	}
 	for _, p := range r.PipeMapping {
 		req.PipeMapping = append(req.PipeMapping, convertPipe(p))
+	}
+	if err := req.ValidateIdleLimit(); err != nil {
+		return nil, err
 	}
 	return req, nil
 }
@@ -267,6 +278,8 @@ func convertResult(r worker.Result, mmap bool) (Result, error) {
 		ProcPeak:   r.ProcPeak,
 		FileIDs:    r.FileIDs,
 		FileError:  r.FileError,
+
+		TerminationReason: r.TerminationReason,
 	}
 	if r.Files != nil {
 		res.Files = make(map[string]string)

@@ -45,6 +45,7 @@ message Response {
       JudgementFailed = 11;    // Not used
       InvalidInteraction = 12; // Not used
       InternalError = 13;
+      IdlenessLimitExceeded = 14;
     }
 
     StatusType status = 1;
@@ -59,6 +60,7 @@ message Response {
     repeated FileError fileError = 9;
     // 1-based completion order within a grouped run; zero means unknown.
     int32 exitOrder = 11;
+    string terminationReason = 12;
   }
   string requestID = 1;
   repeated Result results = 2;

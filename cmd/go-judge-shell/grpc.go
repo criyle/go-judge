@@ -112,6 +112,8 @@ func convertPBResult(res []*pb.Response_Result) []model.Result {
 			Buffs:      r.GetFiles(),
 			FileIDs:    r.GetFileIDs(),
 			FileError:  convertPBFileError(r.GetFileError()),
+
+			TerminationReason: r.GetTerminationReason(),
 		})
 	}
 	return ret
@@ -129,6 +131,7 @@ func convertPBRequest(req *model.Request) *pb.StreamRequest {
 	ret := pb.StreamRequest_builder{
 		ExecRequest: pb.Request_builder{
 			RequestID:   req.RequestID,
+			IdleLimit:   req.IdleLimit,
 			Cmd:         convertPBCmd(req.Cmd),
 			PipeMapping: convertPBPipeMapping(req.PipeMapping),
 		}.Build(),

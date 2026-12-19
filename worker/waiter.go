@@ -14,6 +14,7 @@ type waiter struct {
 	tickInterval   time.Duration
 	timeLimit      time.Duration
 	clockTimeLimit time.Duration
+	idle           *idleProcess
 }
 
 func (w *waiter) Wait(ctx context.Context, u envexec.Process) bool {
@@ -23,6 +24,9 @@ func (w *waiter) Wait(ctx context.Context, u envexec.Process) bool {
 		clockTimeLimit = timeLimit
 	}
 
+	if w.idle != nil {
+		defer w.idle.stop()
+	}
 	start := time.Now()
 
 	tickInterval := w.tickInterval
@@ -45,9 +49,12 @@ func (w *waiter) Wait(ctx context.Context, u envexec.Process) bool {
 			if time.Since(start) > clockTimeLimit {
 				return true
 			}
-			u := u.Usage()
-			if u.Time > timeLimit {
+			usage := u.Usage()
+			if usage.Time > timeLimit {
 				return true
+			}
+			if w.idle != nil {
+				w.idle.observe(u.Done(), usage, time.Now())
 			}
 		}
 	}

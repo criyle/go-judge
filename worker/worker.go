@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/criyle/go-judge/envexec"
@@ -34,6 +36,7 @@ type Config struct {
 	OpenFileLimit         uint64
 	ExecObserver          func(Response)
 	CPUSets               []string
+	DisableIdleLimit      bool
 }
 
 // Worker defines interface for executor
@@ -64,6 +67,7 @@ type worker struct {
 	copyOutLimit          envexec.Size
 	openFileLimit         uint64
 	cpuSets               []string
+	disableIdleLimit      bool
 
 	execObserver func(Response)
 
@@ -96,6 +100,7 @@ func New(conf Config) Worker {
 		copyOutLimit:          conf.CopyOutLimit,
 		openFileLimit:         conf.OpenFileLimit,
 		cpuSets:               conf.CPUSets,
+		disableIdleLimit:      conf.DisableIdleLimit,
 		execObserver:          conf.ExecObserver,
 	}
 }
@@ -219,10 +224,14 @@ func (w *worker) workDoCmd(ctx context.Context, req *Request, cpuset string) Res
 	defer w.running.Add(-1)
 
 	var rt Response
-	if len(req.Cmd) == 1 {
+	if req.IdleLimit > 0 && (runtime.GOOS != "linux" || w.disableIdleLimit) {
+		rt.Error = fmt.Errorf("idleLimit requires Linux cgroup CPU accounting")
+	} else if err := req.ValidateIdleLimit(); err != nil {
+		rt.Error = err
+	} else if len(req.Cmd) == 1 {
 		rt = w.workDoSingle(ctx, req.Cmd[0], cpuset)
 	} else {
-		rt = w.workDoGroup(ctx, req.Cmd, req.PipeMapping, cpuset)
+		rt = w.workDoGroup(ctx, req.Cmd, req.PipeMapping, cpuset, req.IdleLimit)
 	}
 	rt.RequestID = req.RequestID
 	if w.execObserver != nil {
@@ -232,7 +241,7 @@ func (w *worker) workDoCmd(ctx context.Context, req *Request, cpuset string) Res
 }
 
 func (w *worker) workDoSingle(ctx context.Context, rc Cmd, cpuset string) (rt Response) {
-	c, err := w.prepareCmd(rc, make(map[string]bool), cpuset)
+	c, err := w.prepareCmd(rc, make(map[string]bool), cpuset, nil)
 	if err != nil {
 		rt.Error = err
 		return
@@ -262,17 +271,31 @@ func (w *worker) workDoSingle(ctx context.Context, rc Cmd, cpuset string) (rt Re
 	return
 }
 
-func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, cpuset string) (rt Response) {
+func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, cpuset string, idleLimit time.Duration) (rt Response) {
+	var idle *idleMonitor
+	if idleLimit > 0 {
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+		idle = newIdleMonitor(len(rc), len(pm), idleLimit, cancel)
+	}
 	var rts []Result
 	cs := make([]*envexec.Cmd, 0, len(rc))
 	pipes := make([]PipeMap, 0, len(pm))
-	for _, p := range pm {
+	for i, p := range pm {
 		p.CPUSet = cpuset
+		if idle != nil {
+			p.Activity = &idle.pipes[i]
+		}
 		pipes = append(pipes, p)
 	}
 	pipeFileNames := preparePipeNames(pm, len(rc))
 	for i, cc := range rc {
-		c, err := w.prepareCmd(cc, pipeFileNames[i], cpuset)
+		var member *idleProcess
+		if idle != nil {
+			member = &idle.members[i]
+		}
+		c, err := w.prepareCmd(cc, pipeFileNames[i], cpuset, member)
 		if err != nil {
 			rt.Error = err
 			return
@@ -307,6 +330,11 @@ func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, cpuset
 	rts = make([]Result, 0, len(results))
 	for i, result := range results {
 		res := w.convertResult(result, rc[i])
+		if idle != nil && context.Cause(ctx) == errIdleLimit && res.ExitStatus == int(syscall.SIGKILL) &&
+			(res.Status == envexec.StatusSignalled || res.Status == envexec.StatusTimeLimitExceeded) && res.Time <= rc[i].CPULimit {
+			res.Status = envexec.StatusIdlenessLimitExceeded
+			res.TerminationReason = "idleLimit"
+		}
 		rts = append(rts, res)
 	}
 	rt.Results = rts
@@ -371,7 +399,7 @@ func (w *worker) convertResult(result envexec.Result, cmd Cmd) (res Result) {
 	return res
 }
 
-func (w *worker) prepareCmd(rc Cmd, pipeFileName map[string]bool, cpuset string) (*envexec.Cmd, error) {
+func (w *worker) prepareCmd(rc Cmd, pipeFileName map[string]bool, cpuset string, idle *idleProcess) (*envexec.Cmd, error) {
 	files, err := w.prepareCmdFiles(rc.Files, pipeFileName)
 	if err != nil {
 		return nil, err
@@ -397,6 +425,7 @@ func (w *worker) prepareCmd(rc Cmd, pipeFileName map[string]bool, cpuset string)
 		tickInterval:   w.timeLimitTickInterval,
 		timeLimit:      rc.CPULimit,
 		clockTimeLimit: rc.ClockLimit,
+		idle:           idle,
 	}
 
 	timeLimit := time.Duration(rc.CPULimit)

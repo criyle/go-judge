@@ -86,4 +86,6 @@ message Request {
   string requestID = 1;
   repeated CmdType cmd = 2;
   repeated PipeMap pipeMapping = 3;
+  // Continuous idle time of the interaction group in ns. Zero disables it.
+  uint64 idleLimit = 4;
 }

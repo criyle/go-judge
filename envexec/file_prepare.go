@@ -388,20 +388,23 @@ func countFd(r *Group) ([]int, error) {
 }
 
 func pipe(p Pipe, newStoreFile NewStoreFile) (out *os.File, in *os.File, pc *pipeCollector, err error) {
-	if p.Proxy {
+	if p.Proxy || p.Activity != nil {
 		out1, in1, out2, in2, err := pipe2()
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("pipe: create: %w", err)
 		}
 		var buffer *os.File
-		if p.Name != "" {
+		if p.Proxy && p.Name != "" {
 			buffer, err = newStoreFile()
 			if err != nil {
 				closeFiles(out1, in1, out2, in2)
 				return nil, nil, nil, fmt.Errorf("pipe: create store file: %w", err)
 			}
 		}
-		if p.DisableZeroCopy {
+		if p.Activity != nil && !p.Proxy {
+			p.Name = ""
+		}
+		if p.DisableZeroCopy || p.Activity != nil {
 			pc = pipeProxy(p, out1, in2, buffer)
 		} else {
 			pc = pipeProxyZeroCopy(p, out1, in2, buffer)
@@ -431,10 +434,18 @@ func pipe2() (out1 *os.File, in1 *os.File, out2 *os.File, in2 *os.File, err erro
 }
 
 func pipeProxy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {
+	var dst io.Writer = in2
+	if p.Activity != nil {
+		p.Activity.dst = in2
+		dst = p.Activity
+	}
 	copyAndClose := func() {
-		io.Copy(in2, out1)
+		io.Copy(dst, out1)
 		in2.Close()
-		io.Copy(io.Discard, out1)
+		// An originally direct pipe must still signal a broken reader.
+		if p.Proxy {
+			io.Copy(io.Discard, out1)
+		}
 		out1.Close()
 	}
 
@@ -454,7 +465,7 @@ func pipeProxy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollec
 			lr := io.LimitReader(out1, int64(limit))
 			r := io.TeeReader(lr, buffer)
 
-			n, _ := io.Copy(in2, r)
+			n, _ := io.Copy(dst, r)
 			if n < int64(limit) {
 				io.Copy(buffer, lr)
 			}

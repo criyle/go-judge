@@ -68,6 +68,7 @@ func (sw *streamWrapper) Recv() (*stream.Request, error) {
 func convertPBStreamRequest(req *pb.Request) *model.Request {
 	ret := &model.Request{
 		RequestID: req.GetRequestID(),
+		IdleLimit: req.GetIdleLimit(),
 	}
 	for _, cmd := range req.GetCmd() {
 		ret.Cmd = append(ret.Cmd, model.Cmd{

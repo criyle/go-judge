@@ -163,6 +163,8 @@ func convertPBResult(r model.Result) (*pb.Response_Result, error) {
 		Files:      r.Buffs,
 		FileIDs:    r.FileIDs,
 		FileError:  convertPBFileError(r.FileError),
+
+		TerminationReason: r.TerminationReason,
 	}.Build(), nil
 }
 
@@ -207,6 +209,7 @@ func convertPBFileErrorType(t envexec.FileErrorType) pb.Response_FileError_Error
 
 func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, err error) {
 	req = &worker.Request{
+		IdleLimit:   time.Duration(r.GetIdleLimit()),
 		RequestID:   r.GetRequestID(),
 		Cmd:         make([]worker.Cmd, 0, len(r.GetCmd())),
 		PipeMapping: make([]worker.PipeMap, 0, len(r.GetPipeMapping())),
@@ -221,6 +224,9 @@ func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, e
 	for _, p := range r.GetPipeMapping() {
 		pm := convertPBPipeMap(p)
 		req.PipeMapping = append(req.PipeMapping, pm)
+	}
+	if err := req.ValidateIdleLimit(); err != nil {
+		return nil, err
 	}
 	return req, nil
 }

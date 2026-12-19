@@ -43,8 +43,10 @@ type Limit struct {
 
 // Usage defines the peak process resource usage
 type Usage struct {
-	Time   time.Duration
-	Memory Size
+	// TimeValid reports whether the live CPU counter was successfully sampled.
+	TimeValid bool
+	Time      time.Duration
+	Memory    Size
 }
 
 // Process reference to the running process group

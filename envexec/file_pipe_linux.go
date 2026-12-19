@@ -26,6 +26,18 @@ func getDevNull() *os.File {
 	return devNull
 }
 
+func queuedBytes(dst *os.File) int {
+	raw, err := dst.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	var n int
+	raw.Control(func(fd uintptr) {
+		n, _ = unix.IoctlGetInt(int(fd), unix.TIOCINQ)
+	})
+	return n
+}
+
 func pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {
 	if p.Name == "" {
 		go runWithCPUAffinity(p.CPUSet, func() {

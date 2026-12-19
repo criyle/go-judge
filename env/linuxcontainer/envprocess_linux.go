@@ -72,15 +72,19 @@ func (p *process) FinishedAt() int64 {
 
 func (p *process) Usage() envexec.Usage {
 	var (
-		t time.Duration
-		m envexec.Size
+		t     time.Duration
+		m     envexec.Size
+		valid bool
 	)
 	if p.cg != nil {
-		t, _ = p.cg.CPUUsage()
+		var err error
+		t, err = p.cg.CPUUsage()
+		valid = err == nil
 		m, _ = p.cg.CurrentMemory()
 	}
 	return envexec.Usage{
-		Time:   t,
-		Memory: m,
+		TimeValid: valid,
+		Time:      t,
+		Memory:    m,
 	}
 }

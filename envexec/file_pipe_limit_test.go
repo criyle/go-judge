@@ -30,7 +30,7 @@ func TestPipeTransferLimit(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(t.Context())
 			defer cancel(nil)
 			tr := pipeTransfers{cancel: cancel}
-			p := Pipe{TransferLimit: tt.limit, Limit: tt.capture}
+			p := Pipe{TransferLimit: tt.limit, Limit: tt.capture, Proxy: tt.closeReader}
 			if tt.capture != 0 {
 				p.Name = "capture"
 			}

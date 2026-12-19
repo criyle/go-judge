@@ -28,6 +28,20 @@ func getDevNull() *os.File {
 	return devNull
 }
 
+// Fd would switch a pollable pipe into blocking mode, making it impossible
+// to interrupt a read promptly when the downstream process exits.
+func queuedBytes(src *os.File) Size {
+	raw, err := src.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	var n int
+	raw.Control(func(fd uintptr) {
+		n, _ = unix.IoctlGetInt(int(fd), unix.TIOCINQ)
+	})
+	return Size(n)
+}
+
 // If the receiver stops reading, the writer can still fill the upstream
 // kernel pipe. Check those bytes without consuming them or buffering more.
 func (t *pipeTransfers) writeChunk(index int, src, dst *os.File, b []byte, left Size) error {
@@ -38,7 +52,7 @@ func (t *pipeTransfers) writeChunk(index int, src, dst *os.File, b []byte, left 
 			return err
 		}
 		b = b[n:]
-		if queued, err := unix.IoctlGetInt(int(src.Fd()), unix.TIOCINQ); err == nil && Size(queued) > left {
+		if queuedBytes(src) > left {
 			t.cancel(&pipeOverflow{index: index})
 			return os.ErrDeadlineExceeded
 		}

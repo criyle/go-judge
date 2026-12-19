@@ -1,6 +1,10 @@
 package envexec
 
-import "os"
+import (
+	"io"
+	"os"
+	"time"
+)
 
 // Only limited mappings need a counting relay. Other mappings keep their
 // existing direct, zero-copy or standard proxy path.
@@ -10,6 +14,20 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 	}
 	return proxyPipe(p, newStoreFile, func(p Pipe, src, dst, buffer *os.File) *pipeCollector {
 		done := make(chan struct{})
+		if !p.Proxy {
+			if t.inputs == nil {
+				t.inputs = make(map[int][]func())
+			}
+			t.inputs[p.Out.Index] = append(t.inputs[p.Out.Index], func() {
+				// Wake either a blocked read or write. Let the relay check bytes
+				// already queued before closing the upstream descriptor.
+				if src.SetReadDeadline(time.Now()) != nil {
+					src.Close()
+				}
+				dst.Close()
+				<-done
+			})
+		}
 		var writeErr error
 		t.Go(func() {
 			defer close(done)
@@ -54,13 +72,28 @@ func (t *pipeTransfers) forward(index int, p Pipe, src, dst, buffer *os.File) (w
 				capture -= k
 			}
 			if dst != nil {
-				if err := t.writeChunk(index, src, dst, buf[:n], remaining); err != nil {
-					// Drain and account for output after an early reader exit.
+				if write := t.writeChunk(index, src, dst, buf[:n], remaining); write != nil {
+					if !p.Proxy {
+						err = write
+					}
+					// Only explicitly proxied pipes keep draining after reader exit.
 					dst = nil
 				}
 			}
 		}
-		if overflow || err != nil {
+		if overflow || err == io.EOF {
+			return writeErr
+		}
+		if err != nil {
+			// Take a bounded snapshot, never wait for new writes after disconnect.
+			queued := queuedBytes(src)
+			if queued > remaining {
+				t.cancel(&pipeOverflow{index: index})
+			}
+			if n := min(queued, remaining, capture); buffer != nil && n > 0 {
+				src.SetReadDeadline(time.Time{})
+				_, writeErr = io.CopyN(buffer, src, int64(n))
+			}
 			return writeErr
 		}
 	}

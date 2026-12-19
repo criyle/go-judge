@@ -9,6 +9,35 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestPipeLimitAccountsForQueuedBytesAtExit(t *testing.T) {
+	for _, data := range []string{"ab", "abc"} {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		tr := pipeTransfers{cancel: cancel}
+		r, w, pc, err := tr.connect(0, Pipe{Out: PipeIndex{Index: 1}, TransferLimit: 2, Name: "trace", Limit: 3}, func() (*os.File, error) {
+			return os.CreateTemp(t.TempDir(), "trace")
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		defer w.Close()
+		defer pc.buffer.Close()
+		if _, err := w.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+		tr.inputs[1][0]()
+		tr.Wait()
+		_, overflow := context.Cause(ctx).(*pipeOverflow)
+		if overflow != (len(data) > 2) {
+			t.Fatalf("data=%q: unexpected cause %v", data, context.Cause(ctx))
+		}
+		if captured, err := os.ReadFile(pc.buffer.Name()); err != nil || string(captured) != "ab" {
+			t.Fatalf("capture=%q, err=%v", captured, err)
+		}
+	}
+}
+
 func TestPipeOverflowWhileReceiverBlocked(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)

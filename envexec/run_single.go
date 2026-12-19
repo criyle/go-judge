@@ -16,13 +16,16 @@ func closePipes(ptc []pipeCollector) {
 }
 
 // runSingle runs Cmd inside the given environment and cgroup
-func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector, newStoreFile NewStoreFile, onExit func(int64)) (result Result, err error) {
+func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector, newStoreFile NewStoreFile, onExit *cmdExit) (result Result, err error) {
 	m := c.Environment
 	resultFileError := func(err error, fe []FileError) {
 		result.Status = StatusFileError
 		result.Error = err.Error()
 		result.FileError = fe
 		closePipes(ptc)
+		if onExit != nil {
+			onExit.closeInputs()
+		}
 		closeFiles(fds...)
 	}
 	// copyin
@@ -89,12 +92,23 @@ func runSingleCopyIn(m Environment, copyInFiles map[string]File) ([]FileError, e
 	return copyIn(m, copyInFiles)
 }
 
-func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, onExit func(int64)) (RunnerResult, bool) {
+func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, onExit *cmdExit) (RunnerResult, bool) {
 	// start the cmd (they will be canceled in other goroutines)
 	ctx, cancel := context.WithCancel(pc)
 	defer cancel()
 
 	process, err := runSingleExecve(ctx, m, c, fds)
+	if onExit != nil && len(onExit.readers) != 0 {
+		// The Linux sandbox holds its pipe descriptors until exit. Keep the
+		// return pipes open until the direct inputs stop accepting writes,
+		// so a peer awakened by EOF immediately sees EPIPE.
+		for _, fd := range onExit.outputs {
+			defer fds[fd].Close()
+			fds[fd] = nil
+		}
+		defer onExit.closeInputs()
+	}
+	closeFiles(fds...)
 	if err != nil {
 		return runner.Result{
 			Status: runner.StatusRunnerError,
@@ -111,14 +125,12 @@ func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, on
 
 	result := process.Result()
 	if onExit != nil {
-		onExit(process.FinishedAt())
+		onExit.report(process.FinishedAt())
 	}
 	return result, pipeCancelled && !timedOut
 }
 
 func runSingleExecve(ctx context.Context, m Environment, c *Cmd, fds []*os.File) (Process, error) {
-	defer closeFiles(fds...)
-
 	extraMemoryLimit := c.ExtraMemoryLimit
 	if extraMemoryLimit == 0 {
 		extraMemoryLimit = defaultExtraMemoryLimit

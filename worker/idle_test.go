@@ -59,6 +59,35 @@ func TestIdleLimitBackgroundCPU(t *testing.T) {
 	}
 }
 
+func TestIdleCPUStartsAfterCommunication(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	m := newIdleMonitor(2, 0, 2*time.Second, cancel)
+	start := time.Now()
+	for tick := range 25 {
+		now := start.Add(time.Duration(tick) * 100 * time.Millisecond)
+		if tick == 4 {
+			m.lastIO = now
+		}
+		var cpu time.Duration
+		if tick >= 2 {
+			cpu = 19 * time.Millisecond
+		}
+		if tick >= 22 {
+			cpu += time.Millisecond
+		}
+		for i := range m.members {
+			m.members[i].observe(nil, envexec.Usage{TimeValid: true, Time: cpu}, now)
+		}
+		if tick < 24 && ctx.Err() != nil {
+			t.Fatal("idle before the full interval following communication")
+		}
+	}
+	if context.Cause(ctx) != errIdleLimit {
+		t.Fatal("CPU consumed before communication delayed idle cancellation")
+	}
+}
+
 func TestIdleLimitRequiresLiveSamples(t *testing.T) {
 	for _, tc := range []string{"missing", "invalid", "exited", "timeout", "cancelled"} {
 		t.Run(tc, func(t *testing.T) {

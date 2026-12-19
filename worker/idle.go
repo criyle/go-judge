@@ -78,16 +78,17 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 		return
 	}
 	p.done, p.sampled = done, now
+	for i := range m.pipes {
+		if m.pipes[i].Changed() && now.After(m.lastIO) {
+			m.lastIO = now
+		}
+	}
 	// Allow occasional runtime work (e.g. JVM housekeeping) while blocked.
 	// Count cumulative CPU over the idle interval, with a 1% single-core budget.
 	cpuBudget := max(time.Millisecond, m.limit/100)
-	if p.since.IsZero() || usage.Time < p.cpu || usage.Time-p.cpu >= cpuBudget {
+	// Each member takes its own fresh CPU baseline after the last transfer.
+	if p.since.IsZero() || p.since.Before(m.lastIO) || usage.Time < p.cpu || usage.Time-p.cpu >= cpuBudget {
 		p.since, p.cpu = now, usage.Time
-	}
-	for i := range m.pipes {
-		if m.pipes[i].Changed() {
-			m.lastIO = now
-		}
 	}
 	if now.Sub(p.since) < m.limit || now.Sub(m.lastIO) < m.limit {
 		return

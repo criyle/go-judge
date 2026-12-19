@@ -101,11 +101,6 @@ func (w *grpcWrapper) Recv() (*stream.Response, error) {
 func convertPBResult(res []*pb.Response_Result) []model.Result {
 	var ret []model.Result
 	for _, r := range res {
-		var pipeIndex *int
-		if r.HasPipeIndex() {
-			index := int(r.GetPipeIndex())
-			pipeIndex = &index
-		}
 		ret = append(ret, model.Result{
 			Status:     model.Status(r.GetStatus()),
 			ExitStatus: int(r.GetExitStatus()),
@@ -117,9 +112,6 @@ func convertPBResult(res []*pb.Response_Result) []model.Result {
 			Buffs:      r.GetFiles(),
 			FileIDs:    r.GetFileIDs(),
 			FileError:  convertPBFileError(r.GetFileError()),
-
-			TerminationReason: r.GetTerminationReason(),
-			PipeIndex:         pipeIndex,
 		})
 	}
 	return ret
@@ -257,12 +249,11 @@ func convertPBPipeMapping(pm []model.PipeMap) []*pb.Request_PipeMap {
 	var ret []*pb.Request_PipeMap
 	for _, p := range pm {
 		ret = append(ret, pb.Request_PipeMap_builder{
-			In:            convertPBPipeIndex(p.In),
-			Out:           convertPBPipeIndex(p.Out),
-			Name:          p.Name,
-			Proxy:         p.Proxy,
-			Max:           uint64(p.Max),
-			TransferLimit: p.TransferLimit,
+			In:    convertPBPipeIndex(p.In),
+			Out:   convertPBPipeIndex(p.Out),
+			Name:  p.Name,
+			Proxy: p.Proxy,
+			Max:   uint64(p.Max),
 		}.Build())
 	}
 	return ret

@@ -131,12 +131,5 @@ func (r Result) String() string {
 	for k, v := range r.Files {
 		d.Files[k] = filepath.Base(v.Name())
 	}
-	s := fmt.Sprintf("%+v", d)
-	if r.TerminationReason != "" {
-		s += " TerminationReason:" + r.TerminationReason
-	}
-	if r.PipeIndex != nil {
-		s += fmt.Sprintf(" PipeIndex:%d", *r.PipeIndex)
-	}
-	return s
+	return fmt.Sprintf("%+v", d)
 }

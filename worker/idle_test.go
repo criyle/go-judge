@@ -20,16 +20,42 @@ func TestIdleLimitCommonInterval(t *testing.T) {
 
 	sample(0, 0, 0)
 	sample(1, 200, 0)
-	sample(0, 600, 500)
-	sample(0, 1100, 1000) // sub-millisecond increments add up to progress
+	sample(0, 600, 5000)
+	sample(0, 1100, 10000) // two increments reach the 1% budget
 	sample(1, 1200, 0)
-	sample(0, 2100, 1000)
+	sample(0, 2100, 10000)
 	if ctx.Err() != nil {
 		t.Fatal("idle before both processes completed a common interval")
 	}
 	sample(1, 2100, 0)
 	if context.Cause(ctx) != errIdleLimit {
 		t.Fatal("expected group idle cancellation")
+	}
+}
+
+func TestIdleLimitBackgroundCPU(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		perTick time.Duration
+		idle    bool
+	}{
+		{"blocked runtime", 300 * time.Microsecond, true},
+		{"computing", 80 * time.Millisecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			m := newIdleMonitor(2, 0, 2*time.Second, cancel)
+			start := time.Now()
+			for i := range 21 {
+				now := start.Add(time.Duration(i) * 100 * time.Millisecond)
+				m.members[0].observe(nil, envexec.Usage{TimeValid: true, Time: time.Duration(i) * tc.perTick}, now)
+				m.members[1].observe(nil, envexec.Usage{TimeValid: true}, now)
+			}
+			if got := context.Cause(ctx) == errIdleLimit; got != tc.idle {
+				t.Fatalf("idle = %t, want %t", got, tc.idle)
+			}
+		})
 	}
 }
 

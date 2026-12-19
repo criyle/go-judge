@@ -99,7 +99,7 @@ docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge cr
 
 当 `/version` 中的 `idleLimit` 为 `true` 时，可在 Linux 的 `/run` 请求顶层设置 `"idleLimit": 2000000000`（2 秒，单位为纳秒）。请求须包含至少两个命令及一条管道映射。省略或设为零时关闭。
 
-启用后，所有映射通过代理转发。只有整组进程均存活、管道持续没有进展，且每个进程在空闲窗口内累计使用的 CPU 时间均不足 1 毫秒时，才会触发空闲超限。此时取消整组，因取消而终止的进程返回 `Idleness Limit Exceeded` 和 `terminationReason="idleLimit"`。该结果无法判定哪一方应负责。
+启用后，所有映射通过代理转发。只有整组进程均存活、管道持续没有进展，且每个进程累计消耗的 CPU 时间均低于空闲时限的 1%（阈值最小为 1 毫秒）时，才会触发空闲超限。此时取消整组，因取消而终止的进程返回 `Idleness Limit Exceeded` 和 `terminationReason="idleLimit"`。该结果无法判定哪一方应负责。
 
 检测使用现有的 CPU 采样周期，需预留几个采样周期的余量。任一进程退出后停止空闲检测，CPU 和实际运行时间限制仍然生效。
 

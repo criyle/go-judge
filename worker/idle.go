@@ -78,8 +78,10 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 		return
 	}
 	p.done, p.sampled = done, now
-	// Accumulate small CPU increments rather than discarding them at each tick.
-	if p.since.IsZero() || usage.Time < p.cpu || usage.Time-p.cpu >= time.Millisecond {
+	// Allow occasional runtime work (e.g. JVM housekeeping) while blocked.
+	// Count cumulative CPU over the idle interval, with a 1% single-core budget.
+	cpuBudget := max(time.Millisecond, m.limit/100)
+	if p.since.IsZero() || usage.Time < p.cpu || usage.Time-p.cpu >= cpuBudget {
 		p.since, p.cpu = now, usage.Time
 	}
 	for i := range m.pipes {

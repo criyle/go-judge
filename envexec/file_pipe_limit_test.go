@@ -107,6 +107,46 @@ func TestPipeTransferSetupFailure(t *testing.T) {
 	}
 }
 
+func TestPipeTransferCaptureFailure(t *testing.T) {
+	path := t.TempDir() + "/capture"
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte("message"), 1<<15)
+	var tr pipeTransfers
+	p := Pipe{Name: "capture", Limit: 256, TransferLimit: Size(len(data))}
+	r, w, pc, err := tr.connect(0, p, func() (*os.File, error) {
+		return os.Open(path) // read-only, writes must fail
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	written := make(chan error, 1)
+	go func() {
+		_, err := w.Write(data)
+		w.Close()
+		written <- err
+	}()
+	got, err := io.ReadAll(r)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("forwarded %d of %d bytes: %v", len(got), len(data), err)
+	}
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	c := &Cmd{
+		Environment: &pipeWaitProcess{result: RunnerResult{Status: runner.StatusNormal}, onResult: func() {}},
+		Waiter:      func(context.Context, Process) bool { return false },
+	}
+	res, err := runSingle(t.Context(), c, nil, []pipeCollector{*pc}, nil, nil)
+	tr.Wait()
+	if err != nil || res.Status != StatusFileError || len(res.Files) != 0 || len(res.FileError) != 1 ||
+		res.FileError[0].Name != p.Name || res.FileError[0].Type != ErrCopyOutCopyContent {
+		t.Fatalf("unexpected result: %+v, %v", res, err)
+	}
+}
+
 func TestPipeTransferRejectsSameDescriptor(t *testing.T) {
 	g := Group{Cmd: []*Cmd{{}}, Pipes: []Pipe{{TransferLimit: 1}}}
 	if _, err := countFd(&g); err == nil {

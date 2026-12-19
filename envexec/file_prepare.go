@@ -102,7 +102,7 @@ func prepareCmdFdTTY(c *Cmd, count int, newStoreFile NewStoreFile) (f []*os.File
 			if err != nil {
 				return nil, nil, fmt.Errorf("tty: create store file: %w", err)
 			}
-			pipeToCollect = append(pipeToCollect, pipeCollector{done, buf, t.Limit, t.Name, true})
+			pipeToCollect = append(pipeToCollect, pipeCollector{done: done, buffer: buf, limit: t.Limit, name: t.Name, storage: true})
 
 			sf.Acquire()
 			go func() {
@@ -234,12 +234,12 @@ func prepareCmdFdNoTty(c *Cmd, count int, newFileStore NewStoreFile) (f []*os.Fi
 				return nil, fmt.Errorf("pipe: create: %w", err)
 			}
 			cf[t.Name] = b.W
-			pipeToCollect = append(pipeToCollect, pipeCollector{b.Done, b.Buffer, t.Limit, t.Name, true})
+			pipeToCollect = append(pipeToCollect, pipeCollector{done: b.Done, buffer: b.Buffer, limit: t.Limit, name: t.Name, storage: true})
 			return b.W, nil
 		} else {
 			res := batchMap[t.Name]
 			cf[t.Name] = res.writePart
-			pipeToCollect = append(pipeToCollect, pipeCollector{closedChan, res.readPart, t.Limit, t.Name, false})
+			pipeToCollect = append(pipeToCollect, pipeCollector{done: closedChan, buffer: res.readPart, limit: t.Limit, name: t.Name})
 			delete(batchMap, t.Name)
 			return res.writePart, nil
 		}

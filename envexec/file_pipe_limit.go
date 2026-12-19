@@ -10,22 +10,23 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 	}
 	return proxyPipe(p, newStoreFile, func(p Pipe, src, dst, buffer *os.File) *pipeCollector {
 		done := make(chan struct{})
+		var writeErr error
 		t.Go(func() {
 			defer close(done)
 			defer src.Close()
 			defer dst.Close()
 			runWithCPUAffinity(p.CPUSet, func() {
-				t.forward(index, p, src, dst, buffer)
+				writeErr = t.forward(index, p, src, dst, buffer)
 			})
 		})
 		if buffer == nil {
 			return nil
 		}
-		return &pipeCollector{done: done, buffer: buffer, name: p.Name, limit: p.Limit, storage: true}
+		return &pipeCollector{done: done, buffer: buffer, name: p.Name, limit: p.Limit, storage: true, writeErr: &writeErr}
 	})
 }
 
-func (t *pipeTransfers) forward(index int, p Pipe, src, dst, buffer *os.File) {
+func (t *pipeTransfers) forward(index int, p Pipe, src, dst, buffer *os.File) (writeErr error) {
 	buf := make([]byte, 32*1024)
 	remaining, capture := p.TransferLimit, p.Limit
 	for {
@@ -46,6 +47,8 @@ func (t *pipeTransfers) forward(index int, p Pipe, src, dst, buffer *os.File) {
 			if buffer != nil && capture > 0 {
 				k := min(capture, Size(n))
 				if _, err := buffer.Write(buf[:k]); err != nil {
+					// A failed capture must not interrupt the actual transfer.
+					writeErr = err
 					buffer = nil
 				}
 				capture -= k
@@ -58,7 +61,7 @@ func (t *pipeTransfers) forward(index int, p Pipe, src, dst, buffer *os.File) {
 			}
 		}
 		if overflow || err != nil {
-			return
+			return writeErr
 		}
 	}
 }

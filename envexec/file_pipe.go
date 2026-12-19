@@ -13,11 +13,12 @@ type pipeBuffer struct {
 }
 
 type pipeCollector struct {
-	done    <-chan struct{}
-	buffer  *os.File
-	limit   Size
-	name    string
-	storage bool
+	done     <-chan struct{}
+	buffer   *os.File
+	limit    Size
+	name     string
+	storage  bool
+	writeErr *error // Shared by collector copies. Read only after done closes.
 }
 
 func newPipe(writer io.Writer, limit Size) (<-chan struct{}, *os.File, error) {

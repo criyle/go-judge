@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -49,6 +50,30 @@ type Request struct {
 	RequestID   string
 	Cmd         []Cmd
 	PipeMapping []PipeMap
+}
+
+// ErrInvalidTransferLimit marks a pipe configuration that cannot enforce its limit.
+var ErrInvalidTransferLimit = errors.New("invalid transferLimit")
+
+// ValidateTransferLimits checks only mappings with a hard transfer limit.
+func (r *Request) ValidateTransferLimits() error {
+	for i, p := range r.PipeMapping {
+		if p.TransferLimit == 0 {
+			continue
+		}
+		if len(r.Cmd) < 2 {
+			return fmt.Errorf("%w: pipeMapping[%d] requires at least two commands", ErrInvalidTransferLimit, i)
+		}
+		if p.In == p.Out {
+			return fmt.Errorf("%w: pipeMapping[%d] requires distinct endpoints", ErrInvalidTransferLimit, i)
+		}
+		for _, end := range [...]PipeIndex{p.In, p.Out} {
+			if end.Index < 0 || end.Index >= len(r.Cmd) || end.Fd < 0 {
+				return fmt.Errorf("%w: pipeMapping[%d] invalid endpoint %d/%d", ErrInvalidTransferLimit, i, end.Index, end.Fd)
+			}
+		}
+	}
+	return nil
 }
 
 // Result defines single command response

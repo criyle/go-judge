@@ -1,6 +1,7 @@
 package grpcexecutor
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -8,12 +9,14 @@ import (
 	"github.com/criyle/go-judge/envexec"
 	"github.com/criyle/go-judge/pb"
 	"github.com/criyle/go-judge/worker"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
 func TestPipeTransferLimit(t *testing.T) {
 	var req model.Request
-	if err := json.Unmarshal([]byte(`{"pipeMapping":[{"max":3,"transferLimit":9}]}`), &req); err != nil {
+	if err := json.Unmarshal([]byte(`{"cmd":[{},{}],"pipeMapping":[{"out":{"index":1},"max":3,"transferLimit":9}]}`), &req); err != nil {
 		t.Fatal(err)
 	}
 	check := func(r *worker.Request, err error) {
@@ -23,10 +26,43 @@ func TestPipeTransferLimit(t *testing.T) {
 		}
 	}
 	check(model.ConvertRequest(&req, nil))
-	p := pb.Request_PipeMap_builder{Max: 3, TransferLimit: 9}.Build()
-	rpc := pb.Request_builder{PipeMapping: []*pb.Request_PipeMap{p}}.Build()
+	p := pb.Request_PipeMap_builder{
+		Out: pb.Request_PipeMap_PipeIndex_builder{Index: 1}.Build(),
+		Max: 3, TransferLimit: 9,
+	}.Build()
+	rpc := pb.Request_builder{Cmd: []*pb.Request_CmdType{{}, {}}, PipeMapping: []*pb.Request_PipeMap{p}}.Build()
 	check(convertPBRequest(rpc, nil))
 	check(model.ConvertRequest(convertPBStreamRequest(rpc), nil))
+}
+
+type transferLimitStream struct {
+	pb.Executor_ExecStreamServer
+	req *pb.Request
+}
+
+func (s *transferLimitStream) Context() context.Context { return context.Background() }
+
+func (s *transferLimitStream) Recv() (*pb.StreamRequest, error) {
+	return pb.StreamRequest_builder{ExecRequest: s.req}.Build(), nil
+}
+
+func TestInvalidTransferLimit(t *testing.T) {
+	server := &execServer{}
+	pipe := pb.Request_PipeMap_builder{TransferLimit: 1, In: pb.Request_PipeMap_PipeIndex_builder{Fd: 1}.Build()}.Build()
+	req := pb.Request_builder{Cmd: []*pb.Request_CmdType{{}}, PipeMapping: []*pb.Request_PipeMap{pipe}}.Build()
+	check := func() {
+		t.Helper()
+		if _, err := server.Exec(t.Context(), req); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("Exec returned %v, want InvalidArgument", err)
+		}
+		if err := server.ExecStream(&transferLimitStream{req: req}); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("ExecStream returned %v, want InvalidArgument", err)
+		}
+	}
+	check()
+	req.SetCmd([]*pb.Request_CmdType{{}, {}})
+	pipe.SetOut(pipe.GetIn())
+	check()
 }
 
 func TestPipeOverflowIndexZero(t *testing.T) {

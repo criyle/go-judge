@@ -8,6 +8,29 @@ import (
 	"github.com/criyle/go-judge/envexec"
 )
 
+func TestRejectInvalidTransferLimits(t *testing.T) {
+	for _, tc := range []struct {
+		commands int
+		in, out  PipeIndex
+	}{
+		{1, PipeIndex{Fd: 1}, PipeIndex{}},
+		{2, PipeIndex{Index: 1}, PipeIndex{Index: 1}},
+		{2, PipeIndex{Index: -1}, PipeIndex{}},
+		{2, PipeIndex{}, PipeIndex{Index: 2}},
+		{2, PipeIndex{Fd: -1}, PipeIndex{}},
+	} {
+		req := &Request{RequestID: "test", Cmd: make([]Cmd, tc.commands), PipeMapping: []PipeMap{{In: tc.in, Out: tc.out, TransferLimit: 1}}}
+		res := (&worker{}).workDoCmd(t.Context(), req, "")
+		if !errors.Is(res.Error, ErrInvalidTransferLimit) || res.RequestID != req.RequestID {
+			t.Fatalf("%+v: unexpected response %+v", tc, res)
+		}
+		req.PipeMapping[0].TransferLimit = 0
+		if err := req.ValidateTransferLimits(); err != nil {
+			t.Fatalf("unlimited mapping validation changed: %v", err)
+		}
+	}
+}
+
 func TestPipeTransferResult(t *testing.T) {
 	pipes := []PipeMap{{Name: "capture", TransferLimit: 1}}
 	if !preparePipeNames(pipes, 1)[0]["capture"] {

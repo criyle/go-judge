@@ -219,7 +219,9 @@ func (w *worker) workDoCmd(ctx context.Context, req *Request, cpuset string) Res
 	defer w.running.Add(-1)
 
 	var rt Response
-	if len(req.Cmd) == 1 {
+	if err := req.ValidateTransferLimits(); err != nil {
+		rt.Error = err
+	} else if len(req.Cmd) == 1 {
 		rt = w.workDoSingle(ctx, req.Cmd[0], cpuset)
 	} else {
 		rt = w.workDoGroup(ctx, req.Cmd, req.PipeMapping, cpuset)

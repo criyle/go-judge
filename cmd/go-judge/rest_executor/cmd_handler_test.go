@@ -40,6 +40,26 @@ func (m *mockWorker) Submit(_ context.Context, req *worker.Request) (<-chan work
 	return rtCh, nil
 }
 
+func TestHandleRunInvalidTransferLimit(t *testing.T) {
+	router := gin.New()
+	NewCmdHandle(&mockWorker{}, nil, zaptest.NewLogger(t)).Register(router)
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"cmd":[{}],"pipeMapping":[{"in":{"fd":1},"transferLimit":1}]}`, http.StatusBadRequest},
+		{`{"cmd":[{},{}],"pipeMapping":[{"in":{"index":1},"out":{"index":1},"transferLimit":1}]}`, http.StatusBadRequest},
+		{`{"cmd":[{}],"pipeMapping":[{"transferLimit":0}]}`, http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/run", bytes.NewBufferString(tc.body))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.body, rec.Code, tc.want)
+		}
+	}
+}
+
 func TestHandleRunMissingFileReturnsNotFound(t *testing.T) {
 	router := gin.New()
 	cmdHandle := NewCmdHandle(&mockWorker{}, nil, zaptest.NewLogger(t))

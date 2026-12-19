@@ -228,6 +228,9 @@ func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, e
 		pm := convertPBPipeMap(p)
 		req.PipeMapping = append(req.PipeMapping, pm)
 	}
+	if err := req.ValidateTransferLimits(); err != nil {
+		return nil, err
+	}
 	return req, nil
 }
 

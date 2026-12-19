@@ -75,6 +75,7 @@ type PipeMap struct {
 	Max             int64     `json:"max"`
 	Proxy           bool      `json:"proxy"`
 	DisableZeroCopy bool      `json:"disableZeroCopy"`
+	TransferLimit   uint64    `json:"transferLimit,omitempty"`
 }
 
 // Request defines single worker request
@@ -126,6 +127,9 @@ type Result struct {
 	FileIDs    map[string]string `json:"fileIds,omitempty"`
 	FileError  []FileError       `json:"fileError,omitempty"`
 
+	TerminationReason string `json:"terminationReason,omitempty"`
+	PipeIndex         *int   `json:"pipeIndex,omitempty"`
+
 	files []string
 	Buffs map[string][]byte `json:"-"`
 }
@@ -160,7 +164,14 @@ func (r Result) String() string {
 	for k, v := range r.Files {
 		d.Files[k] = "len:" + strconv.Itoa(len(v))
 	}
-	return fmt.Sprintf("%+v", d)
+	s := fmt.Sprintf("%+v", d)
+	if r.TerminationReason != "" {
+		s += " TerminationReason:" + r.TerminationReason
+	}
+	if r.PipeIndex != nil {
+		s += fmt.Sprintf(" PipeIndex:%d", *r.PipeIndex)
+	}
+	return s
 }
 
 // Response defines worker response for single request
@@ -267,6 +278,9 @@ func convertResult(r worker.Result, mmap bool) (Result, error) {
 		ProcPeak:   r.ProcPeak,
 		FileIDs:    r.FileIDs,
 		FileError:  r.FileError,
+
+		TerminationReason: r.TerminationReason,
+		PipeIndex:         r.PipeIndex,
 	}
 	if r.Files != nil {
 		res.Files = make(map[string]string)
@@ -298,6 +312,7 @@ func convertPipe(p PipeMap) worker.PipeMap {
 		Proxy:           p.Proxy,
 		Name:            p.Name,
 		Limit:           worker.Size(p.Max),
+		TransferLimit:   worker.Size(p.TransferLimit),
 		DisableZeroCopy: p.DisableZeroCopy,
 	}
 }

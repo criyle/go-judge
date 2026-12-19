@@ -151,7 +151,7 @@ func convertPBResponse(r model.Response) (*pb.Response, error) {
 }
 
 func convertPBResult(r model.Result) (*pb.Response_Result, error) {
-	return pb.Response_Result_builder{
+	res := pb.Response_Result_builder{
 		Status:     pb.Response_Result_StatusType(r.Status),
 		ExitOrder:  int32(r.ExitOrder),
 		ExitStatus: int32(r.ExitStatus),
@@ -163,7 +163,13 @@ func convertPBResult(r model.Result) (*pb.Response_Result, error) {
 		Files:      r.Buffs,
 		FileIDs:    r.FileIDs,
 		FileError:  convertPBFileError(r.FileError),
-	}.Build(), nil
+
+		TerminationReason: r.TerminationReason,
+	}.Build()
+	if r.PipeIndex != nil {
+		res.SetPipeIndex(int32(*r.PipeIndex))
+	}
+	return res, nil
 }
 
 func convertPBFileError(fe []envexec.FileError) []*pb.Response_FileError {
@@ -227,11 +233,12 @@ func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, e
 
 func convertPBPipeMap(p *pb.Request_PipeMap) worker.PipeMap {
 	return worker.PipeMap{
-		In:    convertPBPipeIndex(p.GetIn()),
-		Out:   convertPBPipeIndex(p.GetOut()),
-		Proxy: p.GetProxy(),
-		Name:  p.GetName(),
-		Limit: worker.Size(p.GetMax()),
+		In:            convertPBPipeIndex(p.GetIn()),
+		Out:           convertPBPipeIndex(p.GetOut()),
+		Proxy:         p.GetProxy(),
+		Name:          p.GetName(),
+		Limit:         worker.Size(p.GetMax()),
+		TransferLimit: worker.Size(p.GetTransferLimit()),
 	}
 }
 

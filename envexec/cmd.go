@@ -75,6 +75,10 @@ type Result struct {
 
 	ExitStatus int
 
+	// TerminationReason distinguishes a pipe overflow from cancellation of a peer.
+	TerminationReason string
+	PipeIndex         *int // source mapping index, including zero, on pipe overflow
+
 	Error string // error
 
 	Time     time.Duration

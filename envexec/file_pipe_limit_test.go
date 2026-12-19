@@ -1,0 +1,172 @@
+package envexec
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/criyle/go-sandbox/runner"
+)
+
+func TestPipeTransferLimit(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		size           int
+		limit, capture Size
+		closeReader    bool
+	}{
+		{"disabled", 21, 0, 0, false},
+		{"exact", 32 << 10, 32 << 10, 0, false},
+		{"anonymous overflow", 17, 16, 0, false},
+		{"short capture", 1 << 17, 1 << 17, 4, false},
+		{"long capture", 1<<17 + 1, 1 << 17, 1 << 18, false},
+		{"reader closed", 1<<17 + 1, 1 << 17, 0, true},
+		{"large limit", 12, ^Size(0), 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			tr := pipeTransfers{cancel: cancel}
+			p := Pipe{TransferLimit: tt.limit, Limit: tt.capture}
+			if tt.capture != 0 {
+				p.Name = "capture"
+			}
+			r, w, pc, err := tr.connect(2, p, func() (*os.File, error) {
+				return os.CreateTemp(t.TempDir(), "capture")
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pc != nil {
+				defer pc.buffer.Close()
+			}
+			data := bytes.Repeat([]byte{'x'}, tt.size)
+			want := data
+			if tt.limit != 0 && tt.limit < Size(len(data)) {
+				want = data[:tt.limit]
+			}
+			if tt.closeReader {
+				r.Close()
+			}
+			written := make(chan error, 1)
+			go func() {
+				_, err := w.Write(data)
+				w.Close()
+				written <- err
+			}()
+			if !tt.closeReader {
+				got, err := io.ReadAll(r)
+				r.Close()
+				if err != nil || !bytes.Equal(got, want) {
+					t.Fatalf("received %d bytes, want %d: %v", len(got), len(want), err)
+				}
+			}
+			if err := <-written; err != nil {
+				t.Fatal(err)
+			}
+			tr.Wait()
+			if len(want) < len(data) {
+				cause, ok := context.Cause(ctx).(*pipeOverflow)
+				if !ok || cause.index != 2 {
+					t.Fatalf("wrong cause: %v", context.Cause(ctx))
+				}
+			} else if err := context.Cause(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if tt.capture != 0 {
+				if pc == nil {
+					t.Fatal("missing capture")
+				}
+				<-pc.done
+				got, err := os.ReadFile(pc.buffer.Name())
+				want = want[:min(tt.capture, Size(len(want)))]
+				if err != nil || !bytes.Equal(got, want) {
+					t.Fatalf("captured %d bytes, want %d: %v", len(got), len(want), err)
+				}
+			}
+		})
+	}
+}
+
+func TestPipeTransferSetupFailure(t *testing.T) {
+	dir := t.TempDir()
+	p := Pipe{Out: PipeIndex{Index: 1}, TransferLimit: 4, Name: "capture"}
+	g := Group{
+		Cmd:          []*Cmd{{}, {}},
+		Pipes:        []Pipe{p, p}, // The second pipe reuses both descriptors.
+		NewStoreFile: func() (*os.File, error) { return os.CreateTemp(dir, "out") },
+	}
+	if _, err := g.Run(t.Context()); err == nil {
+		t.Fatal("expected duplicate pipe error")
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatalf("leaked capture after setup error: %v, %v", files, err)
+	}
+}
+
+func TestPipeTransferRejectsSameDescriptor(t *testing.T) {
+	g := Group{Cmd: []*Cmd{{}}, Pipes: []Pipe{{TransferLimit: 1}}}
+	if _, err := countFd(&g); err == nil {
+		t.Fatal("expected identical descriptor error")
+	}
+	g.Pipes[0].TransferLimit = 0
+	if _, err := countFd(&g); err != nil {
+		t.Fatalf("unlimited pipe validation changed: %v", err)
+	}
+}
+
+type pipeWaitProcess struct {
+	stubEnvironment
+	Process
+	result   RunnerResult
+	onResult func()
+}
+
+func (p *pipeWaitProcess) Execve(context.Context, ExecveParam) (Process, error) {
+	return p, nil
+}
+
+func (p *pipeWaitProcess) Result() RunnerResult {
+	p.onResult()
+	return p.result
+}
+
+func TestPipeCancellationReason(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		status        runner.Status
+		signal        int
+		cpu           time.Duration
+		timeout, late bool
+		reason        string
+	}{
+		{"cancelled", runner.StatusTimeLimitExceeded, 9, 0, false, false, "groupCancelled"},
+		{"segfault", runner.StatusSignalled, 11, 0, false, false, ""},
+		{"cpu signal", runner.StatusTimeLimitExceeded, 24, 0, false, false, ""},
+		{"cpu exceeded", runner.StatusTimeLimitExceeded, 9, 2 * time.Second, false, false, ""},
+		{"watchdog timeout", runner.StatusTimeLimitExceeded, 9, 0, true, false, ""},
+		{"late overflow", runner.StatusTimeLimitExceeded, 9, 0, false, true, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			p := &pipeWaitProcess{
+				result:   RunnerResult{Status: tt.status, ExitStatus: tt.signal, Time: tt.cpu},
+				onResult: func() { cancel(&pipeOverflow{}) },
+			}
+			c := &Cmd{Environment: p, TimeLimit: time.Second, Waiter: func(context.Context, Process) bool {
+				if !tt.late {
+					cancel(&pipeOverflow{})
+				}
+				return tt.timeout
+			}}
+			got, err := runSingle(ctx, c, nil, nil, nil, nil)
+			if err != nil || got.TerminationReason != tt.reason || got.Status != convertStatus(tt.status) {
+				t.Fatalf("unexpected result: %+v, %v", got, err)
+			}
+		})
+	}
+}

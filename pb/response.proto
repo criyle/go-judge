@@ -59,6 +59,9 @@ message Response {
     repeated FileError fileError = 9;
     // 1-based completion order within a grouped run; zero means unknown.
     int32 exitOrder = 11;
+    string terminationReason = 12;
+    // Zero-based index into Request.pipeMapping, only present on the writer.
+    int32 pipeIndex = 13 [features.field_presence = EXPLICIT];
   }
   string requestID = 1;
   repeated Result results = 2;

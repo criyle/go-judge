@@ -91,6 +91,12 @@ You can find [more available configuration here](https://docs.goj.ac/configurati
 
 Download `go-judge-shell` from [Release](https://github.com/criyle/go-judge/releases) and run. It will connect local `go-judge`, and open an interactive shell in the container for debugging purpose.
 
+### Per-pipe output limit
+
+When `/version` reports `pipeTransferLimit: true`, each `pipeMapping` entry in `/run` can set its own `transferLimit` in bytes. Zero or omission preserves the existing behavior. A positive limit enables a proxy for that direction. The separate `max` setting controls the size of the named recording.
+
+With `"transferLimit": 65536`, exactly 65536 bytes are allowed. Detecting byte 65537 stops forwarding and cancels the group. The writer (`in.index`) receives `Output Limit Exceeded`, `terminationReason="pipeOutputLimit"` and the zero-based mapping index `pipeIndex`. A peer killed by the cancellation can be identified by `terminationReason="groupCancelled"`.
+
 ### Return Status
 
 - Accepted: Program exited with status code 0 within time & memory limits

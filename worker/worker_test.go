@@ -8,6 +8,22 @@ import (
 	"github.com/criyle/go-judge/envexec"
 )
 
+func TestPipeTransferResult(t *testing.T) {
+	pipes := []PipeMap{{Name: "capture", TransferLimit: 1}}
+	if !preparePipeNames(pipes, 1)[0]["capture"] {
+		t.Fatal("missing copy from implicitly proxied pipe")
+	}
+	index := 0
+	res := (&worker{}).convertResult(envexec.Result{
+		Status:            envexec.StatusOutputLimitExceeded,
+		TerminationReason: "pipeOutputLimit",
+		PipeIndex:         &index,
+	}, Cmd{})
+	if res.Status != envexec.StatusOutputLimitExceeded || res.TerminationReason != "pipeOutputLimit" || res.PipeIndex == nil || *res.PipeIndex != 0 {
+		t.Fatalf("lost pipe limit result: %+v", res)
+	}
+}
+
 type failingFileStore struct{}
 
 func (failingFileStore) Add(name, path string) (string, error) { return "", errors.New("add failed") }

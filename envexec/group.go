@@ -3,6 +3,7 @@ package envexec
 import (
 	"context"
 	"sort"
+	"sync"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -42,6 +43,10 @@ type Pipe struct {
 	// copy data after limit exceeded
 	Limit Size
 
+	// TransferLimit caps bytes sent by In, independently of the captured copy.
+	// A nonzero limit enables a counting proxy even when Proxy is false.
+	TransferLimit Size
+
 	// Proxy creates 2 pipe and connects them by copying data
 	Proxy bool
 
@@ -51,9 +56,20 @@ type Pipe struct {
 
 // Run starts the cmd and returns exec results
 func (r *Group) Run(ctx context.Context) ([]Result, error) {
+	var transfers pipeTransfers
+	for _, p := range r.Pipes {
+		if p.TransferLimit > 0 {
+			ctx, transfers.cancel = context.WithCancelCause(ctx)
+			defer transfers.cancel(nil)
+			break
+		}
+	}
+
 	// prepare files
-	fds, pipeToCollect, err := prepareFds(r, r.NewStoreFile)
+	fds, pipeToCollect, err := prepareFds(r, r.NewStoreFile, &transfers)
 	if err != nil {
+		transfers.Wait()
+		closePipes(transfers.collectors)
 		return nil, err
 	}
 
@@ -81,6 +97,14 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 		})
 	}
 	err = g.Wait()
+	// An anonymous relay can still have buffered output after its writer exits.
+	transfers.Wait()
+	if cause, ok := context.Cause(ctx).(*pipeOverflow); ok {
+		source := &result[r.Pipes[cause.index].In.Index]
+		source.Status = StatusOutputLimitExceeded
+		source.TerminationReason = "pipeOutputLimit"
+		source.PipeIndex = &cause.index
+	}
 	close(exitEvents)
 	events := make([]exitEvent, 0, len(r.Cmd))
 	for event := range exitEvents {
@@ -98,3 +122,13 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 	}
 	return result, err
 }
+
+type pipeTransfers struct {
+	sync.WaitGroup
+	cancel     context.CancelCauseFunc
+	collectors []pipeCollector
+}
+
+type pipeOverflow struct{ index int }
+
+func (*pipeOverflow) Error() string { return "pipe transfer limit exceeded" }

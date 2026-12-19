@@ -95,6 +95,12 @@ docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge cr
 
 从 [Release](https://github.com/criyle/go-judge/releases) 下载 `go-judge-shell` 。运行将连接本地 `go-judge` 沙箱服务并开启一个容器内的终端用于调试。
 
+### 交互管道输出限制
+
+当 `/version` 中的 `pipeTransferLimit` 为 `true` 时，可在 `/run` 的每条 `pipeMapping` 中单独设置 `transferLimit`（字节）。省略或设为零时沿用原行为。正值会为该方向启用代理，`max` 仍只控制具名记录的留存量。
+
+例如，设置 `"transferLimit": 65536` 时允许恰好写入 65536 字节。检测到第 65537 字节时停止转发并取消整组。写入方（`in.index`）返回 `Output Limit Exceeded`、`terminationReason="pipeOutputLimit"` 和从零开始的映射编号 `pipeIndex`。因本次取消被终止的对端可通过 `terminationReason="groupCancelled"` 识别。
+
 ### /run 接口返回状态
 
 - Accepted: 程序在资源限制内正常退出

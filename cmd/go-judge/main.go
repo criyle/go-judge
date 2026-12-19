@@ -607,6 +607,7 @@ func generateHandleVersion(_ *config.Config, _ map[string]any) func(*gin.Context
 			"pipeProxyZeroCopy": true,
 			"fixSymlinkEscape":  true,
 			"exitOrder":         true,
+			"pipeTransferLimit": true,
 		})
 	}
 }
@@ -624,6 +625,7 @@ func generateHandleConfig(conf *config.Config, builderParam map[string]any) func
 			"pipeProxyZeroCopy": true,
 			"fixSymlinkEscape":  true,
 			"exitOrder":         true,
+			"pipeTransferLimit": true,
 			"fileStorePath":     conf.Dir,
 			"runnerConfig":      builderParam,
 		})

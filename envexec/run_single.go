@@ -3,6 +3,7 @@ package envexec
 import (
 	"context"
 	"os"
+	"syscall"
 
 	"github.com/criyle/go-sandbox/runner"
 )
@@ -36,7 +37,7 @@ func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector, 
 	}
 
 	// run cmd and wait for result
-	rt := runSingleWait(pc, m, c, fds, onExit)
+	rt, pipeCancelled := runSingleWait(pc, m, c, fds, onExit)
 
 	// collect result
 	files, fe, err := copyOutAndCollect(m, c, ptc, newStoreFile)
@@ -66,6 +67,12 @@ func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector, 
 			result.Error = fe[0].Message
 		}
 	}
+	// Only a cancellation kill is collateral. Preserve faults and local limits.
+	if pipeCancelled && rt.ExitStatus == int(syscall.SIGKILL) &&
+		(rt.Status == runner.StatusTimeLimitExceeded || rt.Status == runner.StatusSignalled) &&
+		rt.Time <= c.TimeLimit && rt.Memory <= c.MemoryLimit {
+		result.TerminationReason = "groupCancelled"
+	}
 	if result.Time > c.TimeLimit {
 		result.Status = StatusTimeLimitExceeded
 	}
@@ -82,7 +89,7 @@ func runSingleCopyIn(m Environment, copyInFiles map[string]File) ([]FileError, e
 	return copyIn(m, copyInFiles)
 }
 
-func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, onExit func(int64)) RunnerResult {
+func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, onExit func(int64)) (RunnerResult, bool) {
 	// start the cmd (they will be canceled in other goroutines)
 	ctx, cancel := context.WithCancel(pc)
 	defer cancel()
@@ -92,19 +99,21 @@ func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, on
 		return runner.Result{
 			Status: runner.StatusRunnerError,
 			Error:  err.Error(),
-		}
+		}, false
 	}
 
 	// starts waiter to periodically check cpu usage
-	c.Waiter(ctx, process)
-	// cancel the process as waiter exits
+	timedOut := c.Waiter(ctx, process)
+	// Freeze the per-process cause before Result waits for cleanup. A later
+	// overflow in another command must not relabel an independent timeout.
 	cancel()
+	_, pipeCancelled := context.Cause(ctx).(*pipeOverflow)
 
 	result := process.Result()
 	if onExit != nil {
 		onExit(process.FinishedAt())
 	}
-	return result
+	return result, pipeCancelled && !timedOut
 }
 
 func runSingleExecve(ctx context.Context, m Environment, c *Cmd, fds []*os.File) (Process, error) {

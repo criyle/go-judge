@@ -307,7 +307,7 @@ func prepareCmdFdNoTty(c *Cmd, count int, newFileStore NewStoreFile) (f []*os.Fi
 }
 
 // prepareFd returns fds, pipeToCollect fileToClose, error
-func prepareFds(r *Group, newStoreFile NewStoreFile) (f [][]*os.File, p [][]pipeCollector, err error) {
+func prepareFds(r *Group, newStoreFile NewStoreFile, transfers *pipeTransfers) (f [][]*os.File, p [][]pipeCollector, err error) {
 	// prepare fd count
 	fdCount, err := countFd(r)
 	if err != nil {
@@ -336,14 +336,14 @@ func prepareFds(r *Group, newStoreFile NewStoreFile) (f [][]*os.File, p [][]pipe
 	}
 
 	// prepare pipes
-	for _, p := range r.Pipes {
+	for i, p := range r.Pipes {
 		if files[p.Out.Index][p.Out.Fd] != nil {
 			return nil, nil, fmt.Errorf("pipe: mapping to existing file descriptor: out %d/%d", p.Out.Index, p.Out.Fd)
 		}
 		if files[p.In.Index][p.In.Fd] != nil {
 			return nil, nil, fmt.Errorf("pipe: mapping to existing file descriptor: in %d/%d", p.In.Index, p.In.Fd)
 		}
-		out, in, pc, err := pipe(p, newStoreFile)
+		out, in, pc, err := transfers.connect(i, p, newStoreFile)
 		if err != nil {
 			return nil, nil, fmt.Errorf("pipe: create: %w", err)
 		}
@@ -352,6 +352,9 @@ func prepareFds(r *Group, newStoreFile NewStoreFile) (f [][]*os.File, p [][]pipe
 
 		if pc != nil {
 			pipeToCollect[p.In.Index] = append(pipeToCollect[p.In.Index], *pc)
+			if p.TransferLimit > 0 {
+				transfers.collectors = append(transfers.collectors, *pc)
+			}
 		}
 	}
 
@@ -372,6 +375,9 @@ func countFd(r *Group) ([]int, error) {
 		fdCount[i] = len(c.Files)
 	}
 	for _, pi := range r.Pipes {
+		if pi.TransferLimit > 0 && pi.In == pi.Out {
+			return nil, fmt.Errorf("pipe: identical input and output descriptor %v", pi.In)
+		}
 		for _, p := range []PipeIndex{pi.In, pi.Out} {
 			if p.Index < 0 || p.Index >= len(r.Cmd) {
 				return nil, fmt.Errorf("pipe: index out of range %v", p.Index)
@@ -389,24 +395,10 @@ func countFd(r *Group) ([]int, error) {
 
 func pipe(p Pipe, newStoreFile NewStoreFile) (out *os.File, in *os.File, pc *pipeCollector, err error) {
 	if p.Proxy {
-		out1, in1, out2, in2, err := pipe2()
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("pipe: create: %w", err)
-		}
-		var buffer *os.File
-		if p.Name != "" {
-			buffer, err = newStoreFile()
-			if err != nil {
-				closeFiles(out1, in1, out2, in2)
-				return nil, nil, nil, fmt.Errorf("pipe: create store file: %w", err)
-			}
-		}
 		if p.DisableZeroCopy {
-			pc = pipeProxy(p, out1, in2, buffer)
-		} else {
-			pc = pipeProxyZeroCopy(p, out1, in2, buffer)
+			return proxyPipe(p, newStoreFile, pipeProxy)
 		}
-		return out2, in1, pc, nil
+		return proxyPipe(p, newStoreFile, pipeProxyZeroCopy)
 	}
 
 	out, in, err = os.Pipe()
@@ -414,6 +406,24 @@ func pipe(p Pipe, newStoreFile NewStoreFile) (out *os.File, in *os.File, pc *pip
 		return nil, nil, nil, fmt.Errorf("pipe: create: %w", err)
 	}
 	return out, in, nil, nil
+}
+
+type relayFunc func(Pipe, *os.File, *os.File, *os.File) *pipeCollector
+
+func proxyPipe(p Pipe, newStoreFile NewStoreFile, relay relayFunc) (*os.File, *os.File, *pipeCollector, error) {
+	out1, in1, out2, in2, err := pipe2()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("pipe: create: %w", err)
+	}
+	var buffer *os.File
+	if p.Name != "" {
+		buffer, err = newStoreFile()
+		if err != nil {
+			closeFiles(out1, in1, out2, in2)
+			return nil, nil, nil, fmt.Errorf("pipe: create store file: %w", err)
+		}
+	}
+	return out2, in1, relay(p, out1, in2, buffer), nil
 }
 
 func pipe2() (out1 *os.File, in1 *os.File, out2 *os.File, in2 *os.File, err error) {

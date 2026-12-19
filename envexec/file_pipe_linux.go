@@ -1,8 +1,10 @@
 package envexec
 
 import (
+	"errors"
 	"os"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -24,6 +26,23 @@ func getDevNull() *os.File {
 		}
 	})
 	return devNull
+}
+
+// If the receiver stops reading, the writer can still fill the upstream
+// kernel pipe. Check those bytes without consuming them or buffering more.
+func (t *pipeTransfers) writeChunk(index int, src, dst *os.File, b []byte, left Size) error {
+	for {
+		dst.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+		n, err := dst.Write(b)
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			return err
+		}
+		b = b[n:]
+		if queued, err := unix.IoctlGetInt(int(src.Fd()), unix.TIOCINQ); err == nil && Size(queued) > left {
+			t.cancel(&pipeOverflow{index: index})
+			return os.ErrDeadlineExceeded
+		}
+	}
 }
 
 func pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {

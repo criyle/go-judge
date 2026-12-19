@@ -2,6 +2,8 @@ package envexec
 
 import (
 	"context"
+	"os"
+	"runtime"
 	"sort"
 
 	"golang.org/x/sync/errgroup"
@@ -52,12 +54,29 @@ type Pipe struct {
 	Activity *PipeActivity `json:"-"`
 }
 
+type cmdExit struct {
+	report  func(int64)
+	readers []*os.File
+	outputs []int
+}
+
 // Run starts the cmd and returns exec results
 func (r *Group) Run(ctx context.Context) ([]Result, error) {
 	// prepare files
 	fds, pipeToCollect, err := prepareFds(r, r.NewStoreFile)
 	if err != nil {
 		return nil, err
+	}
+
+	// Only monitored direct pipes have relay readers to close on exit.
+	var inputs map[int][]*os.File
+	for _, p := range r.Pipes {
+		if p.Activity != nil && !p.Proxy {
+			if inputs == nil {
+				inputs = make(map[int][]*os.File)
+			}
+			inputs[p.Out.Index] = append(inputs[p.Out.Index], p.Activity.src)
+		}
 	}
 
 	// wait all cmd to finish
@@ -71,9 +90,18 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 	exitEvents := make(chan exitEvent, len(r.Cmd))
 	for i, c := range r.Cmd {
 		g.Go(func() error {
-			r, err := runSingle(ctx, c, fds[i], pipeToCollect[i], r.NewStoreFile, func(at int64) {
+			exit := &cmdExit{report: func(at int64) {
 				exitEvents <- exitEvent{index: i, at: at}
-			})
+			}}
+			exit.readers = inputs[i]
+			if runtime.GOOS == "linux" && len(exit.readers) != 0 {
+				for _, p := range r.Pipes {
+					if p.In.Index == i {
+						exit.outputs = append(exit.outputs, p.In.Fd)
+					}
+				}
+			}
+			r, err := runSingle(ctx, c, fds[i], pipeToCollect[i], r.NewStoreFile, exit)
 			result[i] = r
 			if err != nil {
 				result[i].Status = StatusInternalError

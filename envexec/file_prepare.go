@@ -436,7 +436,7 @@ func pipe2() (out1 *os.File, in1 *os.File, out2 *os.File, in2 *os.File, err erro
 func pipeProxy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {
 	var dst io.Writer = in2
 	if p.Activity != nil {
-		p.Activity.dst = in2
+		p.Activity.src, p.Activity.dst = out1, in2
 		dst = p.Activity
 	}
 	copyAndClose := func() {

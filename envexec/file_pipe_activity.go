@@ -8,6 +8,7 @@ import (
 // PipeActivity tracks progress in both directions of a single relay.
 // One writer updates the counter and the group serializes calls to Changed.
 type PipeActivity struct {
+	src     *os.File
 	dst     *os.File
 	written atomic.Uint64
 	last    uint64

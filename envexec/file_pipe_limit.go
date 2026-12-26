@@ -2,6 +2,7 @@ package envexec
 
 import (
 	"io"
+	"math"
 	"os"
 	"time"
 )
@@ -12,6 +13,8 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 	if p.TransferLimit == 0 {
 		return pipe(p, newStoreFile)
 	}
+	// Recorded bytes cannot exceed the transfer limit or the signed file size.
+	p.Limit = min(p.Limit, p.TransferLimit, math.MaxInt64)
 	return proxyPipe(p, newStoreFile, func(p Pipe, src, dst, buffer *os.File) *pipeCollector {
 		done := make(chan struct{})
 		if !p.Proxy {

@@ -25,6 +25,8 @@ func TestPipeTransferLimit(t *testing.T) {
 		{"long capture", 1<<17 + 1, 1 << 17, 1 << 18, false},
 		{"reader closed", 1<<17 + 1, 1 << 17, 0, true},
 		{"large limit", 12, ^Size(0), 0, false},
+		{"large capture", 1, 8, ^Size(0), false},
+		{"large limits", 1, ^Size(0), ^Size(0), false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(t.Context())
@@ -80,7 +82,9 @@ func TestPipeTransferLimit(t *testing.T) {
 				if pc == nil {
 					t.Fatal("missing capture")
 				}
-				<-pc.done
+				if err := collectPipe(*pc, nil, func(*os.File, string) {}, func(e FileError) { t.Error(e) }); err != nil {
+					t.Fatal(err)
+				}
 				got, err := os.ReadFile(pc.buffer.Name())
 				want = want[:min(tt.capture, Size(len(want)))]
 				if err != nil || !bytes.Equal(got, want) {

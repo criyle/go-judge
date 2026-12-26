@@ -434,17 +434,18 @@ func pipe2() (out1 *os.File, in1 *os.File, out2 *os.File, in2 *os.File, err erro
 }
 
 func pipeProxy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {
+	var src io.Reader = out1
 	var dst io.Writer = in2
 	if p.Activity != nil {
 		p.Activity.src, p.Activity.dst = out1, in2
-		dst = p.Activity
+		src, dst = p.Activity, p.Activity
 	}
 	copyAndClose := func() {
-		io.Copy(dst, out1)
+		io.Copy(dst, src)
 		in2.Close()
 		// An originally direct pipe must still signal a broken reader.
 		if p.Proxy {
-			io.Copy(io.Discard, out1)
+			io.Copy(io.Discard, src)
 		}
 		out1.Close()
 	}
@@ -462,7 +463,7 @@ func pipeProxy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollec
 	go func() {
 		runWithCPUAffinity(p.CPUSet, func() {
 			// copy with limit
-			lr := io.LimitReader(out1, int64(limit))
+			lr := io.LimitReader(src, int64(limit))
 			r := io.TeeReader(lr, buffer)
 
 			n, _ := io.Copy(dst, r)

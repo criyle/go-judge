@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/criyle/go-judge/envexec"
@@ -138,6 +139,45 @@ func TestIdleCPUStartsAfterCommunication(t *testing.T) {
 	}
 }
 
+type idleTestProcess struct {
+	envexec.Process
+	done chan struct{}
+}
+
+func (p idleTestProcess) Done() <-chan struct{} { return p.done }
+
+func TestIdleLimitWaitsForPeerExit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		m := newIdleMonitor(2, 0, time.Second, cancel)
+		a, b := make(chan struct{}), make(chan struct{})
+		for _, at := range []time.Time{time.Now(), time.Now().Add(time.Second)} {
+			m.members[0].observe(a, envexec.Usage{TimeValid: true}, at)
+			m.members[1].observe(b, envexec.Usage{TimeValid: true}, at)
+		}
+		if context.Cause(ctx) != errIdleLimit {
+			t.Fatal("expected idle cancellation")
+		}
+		close(a)
+		w := waiter{idle: &m.members[0]}
+		returned := false
+		go func() {
+			w.Wait(ctx, idleTestProcess{done: a})
+			returned = true
+		}()
+		synctest.Wait()
+		if returned {
+			t.Error("first waiter released pipes before its peer exited")
+		}
+		close(b)
+		synctest.Wait()
+		if !returned {
+			t.Error("waiter did not release pipes after both exits")
+		}
+	})
+}
+
 func TestIdleLimitRequiresLiveSamples(t *testing.T) {
 	for _, tc := range []string{"missing", "invalid", "exited", "timeout", "cancelled"} {
 		t.Run(tc, func(t *testing.T) {
@@ -157,7 +197,7 @@ func TestIdleLimitRequiresLiveSamples(t *testing.T) {
 			case "exited":
 				close(done)
 			case "timeout":
-				m.members[1].stop()
+				m.members[1].stop(ctx)
 			case "cancelled":
 				cancel(context.Canceled)
 			}

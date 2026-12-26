@@ -91,11 +91,10 @@ func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, on
 	defer cancel()
 
 	process, err := runSingleExecve(ctx, m, c, fds)
-	if onExit != nil && len(onExit.readers) != 0 {
-		// The Linux sandbox holds its pipe descriptors until exit. Keep the
-		// return pipes open until the direct inputs stop accepting writes,
-		// so a peer awakened by EOF immediately sees EPIPE.
-		for _, fd := range onExit.outputs {
+	if onExit != nil && (len(onExit.readers) != 0 || len(onExit.heldFDs) != 0) {
+		// Keep monitored endpoints open through group cancellation. On a
+		// normal exit, close direct relay readers before peers see EOF.
+		for _, fd := range onExit.heldFDs {
 			defer fds[fd].Close()
 			fds[fd] = nil
 		}

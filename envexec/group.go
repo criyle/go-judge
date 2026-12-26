@@ -57,7 +57,7 @@ type Pipe struct {
 type cmdExit struct {
 	report  func(int64)
 	readers []*os.File
-	outputs []int
+	heldFDs []int
 }
 
 // Run starts the cmd and returns exec results
@@ -68,14 +68,21 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 		return nil, err
 	}
 
-	// Only monitored direct pipes have relay readers to close on exit.
-	var inputs map[int][]*os.File
+	var exits []cmdExit
 	for _, p := range r.Pipes {
-		if p.Activity != nil && !p.Proxy {
-			if inputs == nil {
-				inputs = make(map[int][]*os.File)
-			}
-			inputs[p.Out.Index] = append(inputs[p.Out.Index], p.Activity.src)
+		if p.Activity == nil {
+			continue
+		}
+		if exits == nil {
+			exits = make([]cmdExit, len(r.Cmd))
+		}
+		in, out := &exits[p.In.Index], &exits[p.Out.Index]
+		if !p.Proxy {
+			out.readers = append(out.readers, p.Activity.src)
+		}
+		if runtime.GOOS == "linux" {
+			in.heldFDs = append(in.heldFDs, p.In.Fd)
+			out.heldFDs = append(out.heldFDs, p.Out.Fd)
 		}
 	}
 
@@ -90,18 +97,14 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 	exitEvents := make(chan exitEvent, len(r.Cmd))
 	for i, c := range r.Cmd {
 		g.Go(func() error {
-			exit := &cmdExit{report: func(at int64) {
-				exitEvents <- exitEvent{index: i, at: at}
-			}}
-			exit.readers = inputs[i]
-			if runtime.GOOS == "linux" && len(exit.readers) != 0 {
-				for _, p := range r.Pipes {
-					if p.In.Index == i {
-						exit.outputs = append(exit.outputs, p.In.Fd)
-					}
-				}
+			var exit cmdExit
+			if exits != nil {
+				exit = exits[i]
 			}
-			r, err := runSingle(ctx, c, fds[i], pipeToCollect[i], r.NewStoreFile, exit)
+			exit.report = func(at int64) {
+				exitEvents <- exitEvent{index: i, at: at}
+			}
+			r, err := runSingle(ctx, c, fds[i], pipeToCollect[i], r.NewStoreFile, &exit)
 			result[i] = r
 			if err != nil {
 				result[i].Status = StatusInternalError

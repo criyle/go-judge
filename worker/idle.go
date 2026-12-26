@@ -65,10 +65,19 @@ func newIdleMonitor(n, pipes int, limit time.Duration, cancel context.CancelCaus
 }
 
 // Once a participant exits, let normal EOF, exit status and time limits apply.
-func (p *idleProcess) stop() {
-	p.group.mu.Lock()
-	p.group.stopped = true
-	p.group.mu.Unlock()
+func (p *idleProcess) stop(ctx context.Context) {
+	m := p.group
+	m.mu.Lock()
+	m.stopped = true
+	m.mu.Unlock()
+
+	// Don't let a cancelled process release its pipes while a peer can
+	// still exit on EOF or SIGPIPE instead of the group cancellation.
+	if context.Cause(ctx) == errIdleLimit {
+		for i := range m.members {
+			<-m.members[i].done
+		}
+	}
 }
 
 // Prorate the CPU budget when a waiter samples past the idle interval

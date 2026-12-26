@@ -42,6 +42,23 @@ func queuedBytes(src *os.File) Size {
 	return Size(n)
 }
 
+// Linux exposes the unread byte count on either end of a pipe. Pin the
+// writer while closing the only reader, so the final count cannot race
+// with a successful write or with the sender releasing its descriptor.
+func closeAndCount(src, writer *os.File) Size {
+	if raw, err := writer.SyscallConn(); err == nil {
+		var n int
+		if err := raw.Control(func(fd uintptr) {
+			src.Close()
+			n, _ = unix.IoctlGetInt(int(fd), unix.TIOCINQ)
+		}); err == nil {
+			return Size(n)
+		}
+	}
+	// The sender has already exited, so the queue is stable.
+	return queuedBytes(src)
+}
+
 // If the receiver stops reading, the writer can still fill the upstream
 // kernel pipe. Check those bytes without consuming them or buffering more.
 func (t *pipeTransfers) writeChunk(index int, src, dst *os.File, b []byte, left Size) error {

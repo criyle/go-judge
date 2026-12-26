@@ -16,7 +16,7 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 	}
 	// Recorded bytes cannot exceed the transfer limit or the signed file size.
 	p.Limit = min(p.Limit, p.TransferLimit, math.MaxInt64)
-	return proxyPipe(p, newStoreFile, func(p Pipe, src, dst, buffer *os.File) *pipeCollector {
+	return proxyPipe(p, newStoreFile, func(src, writer, dst, buffer *os.File) *pipeCollector {
 		done := make(chan struct{})
 		var interrupt func()
 		if !p.Proxy {
@@ -42,7 +42,7 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 			defer src.Close()
 			defer dst.Close()
 			runWithCPUAffinity(p.CPUSet, func() {
-				writeErr = t.forward(index, p, src, dst, buffer, interrupt)
+				writeErr = t.forward(index, p, src, writer, dst, buffer, interrupt)
 			})
 		})
 		if buffer == nil {
@@ -52,7 +52,7 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 	})
 }
 
-func (t *pipeTransfers) forward(index int, p Pipe, src, dst, buffer *os.File, interrupt func()) (writeErr error) {
+func (t *pipeTransfers) forward(index int, p Pipe, src, writer, dst, buffer *os.File, interrupt func()) (writeErr error) {
 	buf := make([]byte, 32*1024)
 	remaining, capture := p.TransferLimit, p.Limit
 	for {
@@ -103,7 +103,14 @@ func (t *pipeTransfers) forward(index int, p Pipe, src, dst, buffer *os.File, in
 			}
 			if n := min(queued, remaining, capture); buffer != nil && n > 0 {
 				src.SetReadDeadline(time.Time{})
-				_, writeErr = io.CopyN(buffer, src, int64(n))
+				tail := &io.LimitedReader{R: src, N: int64(n)}
+				_, writeErr = io.Copy(buffer, tail)
+				remaining -= n - Size(tail.N)
+			}
+			// Capturing the tail can unblock another write. Account for all
+			// bytes accepted up to the point that further writes return EPIPE.
+			if !p.Proxy && closeAndCount(src, writer) > remaining {
+				t.cancel(&pipeOverflow{index: index})
 			}
 			return writeErr
 		}

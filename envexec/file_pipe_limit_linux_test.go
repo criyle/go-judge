@@ -3,6 +3,7 @@ package envexec
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"runtime"
 	"testing"
@@ -93,6 +94,46 @@ func TestPipeCaptureAtReceiverExit(t *testing.T) {
 	}
 }
 
+func TestPipeLimitConcurrentFinalWrite(t *testing.T) {
+	for _, name := range []string{"", "trace"} {
+		for range 32 {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			tr := pipeTransfers{cancel: cancel}
+			p := Pipe{Out: PipeIndex{Index: 1}, TransferLimit: 1, Name: name, Limit: 1}
+			r, w, pc, err := tr.connect(0, p, func() (*os.File, error) {
+				return os.CreateTemp(t.TempDir(), "trace")
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write([]byte("a")); err != nil {
+				t.Fatal(err)
+			}
+			// Either EPIPE or a successful extra byte is valid. Only the
+			// latter must cancel the group, including during capture.
+			done := make(chan struct{})
+			go func() {
+				tr.inputs[1][0]()
+				close(done)
+			}()
+			runtime.Gosched()
+			n, err := w.Write([]byte("b"))
+			<-done
+			tr.Wait()
+			r.Close()
+			w.Close()
+			if pc != nil {
+				pc.buffer.Close()
+			}
+			_, overflow := context.Cause(ctx).(*pipeOverflow)
+			cancel(nil)
+			if (err != nil && !errors.Is(err, unix.EPIPE)) || overflow != (n == 1) {
+				t.Fatalf("name=%q: wrote %d, err=%v, overflow=%v", name, n, err, overflow)
+			}
+		}
+	}
+}
+
 func TestPipeOverflowWhileReceiverBlocked(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
@@ -123,7 +164,7 @@ func TestPipeOverflowWhileReceiverBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr.Go(func() {
-		tr.forward(1, Pipe{TransferLimit: 2}, src, w, nil, nil)
+		tr.forward(1, Pipe{TransferLimit: 2}, src, in, w, nil, nil)
 	})
 	select {
 	case <-ctx.Done():

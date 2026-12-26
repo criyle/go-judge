@@ -98,7 +98,7 @@ func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, on
 	defer cancel()
 
 	process, err := runSingleExecve(ctx, m, c, fds)
-	if onExit != nil && len(onExit.readers) != 0 {
+	if onExit != nil && (len(onExit.readers) != 0 || len(onExit.outputs) != 0) {
 		// The Linux sandbox holds its pipe descriptors until exit. Keep the
 		// return pipes open until the direct inputs stop accepting writes,
 		// so a peer awakened by EOF immediately sees EPIPE.

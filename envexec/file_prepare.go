@@ -395,10 +395,7 @@ func countFd(r *Group) ([]int, error) {
 
 func pipe(p Pipe, newStoreFile NewStoreFile) (out *os.File, in *os.File, pc *pipeCollector, err error) {
 	if p.Proxy {
-		if p.DisableZeroCopy {
-			return proxyPipe(p, newStoreFile, pipeProxy)
-		}
-		return proxyPipe(p, newStoreFile, pipeProxyZeroCopy)
+		return proxyPipe(p, newStoreFile, nil)
 	}
 
 	out, in, err = os.Pipe()
@@ -408,7 +405,7 @@ func pipe(p Pipe, newStoreFile NewStoreFile) (out *os.File, in *os.File, pc *pip
 	return out, in, nil, nil
 }
 
-type relayFunc func(Pipe, *os.File, *os.File, *os.File) *pipeCollector
+type relayFunc func(src, writer, dst, buffer *os.File) *pipeCollector
 
 func proxyPipe(p Pipe, newStoreFile NewStoreFile, relay relayFunc) (*os.File, *os.File, *pipeCollector, error) {
 	out1, in1, out2, in2, err := pipe2()
@@ -423,7 +420,13 @@ func proxyPipe(p Pipe, newStoreFile NewStoreFile, relay relayFunc) (*os.File, *o
 			return nil, nil, nil, fmt.Errorf("pipe: create store file: %w", err)
 		}
 	}
-	return out2, in1, relay(p, out1, in2, buffer), nil
+	if relay != nil {
+		return out2, in1, relay(out1, in1, in2, buffer), nil
+	}
+	if p.DisableZeroCopy {
+		return out2, in1, pipeProxy(p, out1, in2, buffer), nil
+	}
+	return out2, in1, pipeProxyZeroCopy(p, out1, in2, buffer), nil
 }
 
 func pipe2() (out1 *os.File, in1 *os.File, out2 *os.File, in2 *os.File, err error) {

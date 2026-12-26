@@ -34,19 +34,20 @@ func (req *Request) ValidateIdleLimit() error {
 // The existing per-process waiters sample CPU time. Require a common idle
 // interval across all live members, including the interactor.
 type idleMonitor struct {
-	mu      sync.Mutex
-	pipes   []envexec.PipeActivity
-	lastIO  time.Time
-	members []idleProcess
-	limit   time.Duration
-	cancel  context.CancelCauseFunc
-	stopped bool
+	mu           sync.Mutex
+	pipes        []envexec.PipeActivity
+	lastActivity time.Time
+	members      []idleProcess
+	limit        time.Duration
+	cancel       context.CancelCauseFunc
+	stopped      bool
 }
 
 type idleProcess struct {
 	group   *idleMonitor
 	done    <-chan struct{}
 	cpu     time.Duration
+	lastCPU time.Duration
 	since   time.Time
 	sampled time.Time
 }
@@ -66,6 +67,13 @@ func (p *idleProcess) stop() {
 	p.group.mu.Unlock()
 }
 
+// Prorate the CPU budget when a waiter samples past the idle interval
+// waiting for its peers. A full budget consumed in one tick is always activity.
+func (p *idleProcess) cpuActive(cpu time.Duration, now time.Time) bool {
+	budget := max(time.Millisecond, p.group.limit/100)
+	return cpu-p.cpu >= max(budget, now.Sub(p.since)/100) || cpu-p.lastCPU >= budget
+}
+
 func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now time.Time) {
 	m := p.group
 	m.mu.Lock()
@@ -77,24 +85,30 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 		p.since = time.Time{}
 		return
 	}
-	p.done, p.sampled = done, now
 	for i := range m.pipes {
-		if m.pipes[i].Changed() && now.After(m.lastIO) {
-			m.lastIO = now
+		if m.pipes[i].Changed() && now.After(m.lastActivity) {
+			m.lastActivity = now
 		}
 	}
-	// Allow occasional runtime work (e.g. JVM housekeeping) while blocked.
-	// Count cumulative CPU over the idle interval, with a 1% single-core budget.
-	cpuBudget := max(time.Millisecond, m.limit/100)
-	// Each member takes its own fresh CPU baseline after the last transfer.
-	if p.since.IsZero() || p.since.Before(m.lastIO) || usage.Time < p.cpu || usage.Time-p.cpu >= cpuBudget {
+	// CPU activity, like a transfer, starts a new window for the whole group.
+	// A peer whose counter has not moved already has a valid baseline.
+	switch {
+	case p.since.IsZero() || usage.Time < p.lastCPU:
+		p.since, p.cpu = now, usage.Time
+	case p.since.Before(m.lastActivity) && usage.Time == p.cpu:
+		p.since = m.lastActivity
+	case p.since.Before(m.lastActivity):
+		p.since, p.cpu = now, usage.Time
+	case p.cpuActive(usage.Time, now):
+		m.lastActivity = now
 		p.since, p.cpu = now, usage.Time
 	}
-	if now.Sub(p.since) < m.limit || now.Sub(m.lastIO) < m.limit {
+	p.done, p.sampled, p.lastCPU = done, now, usage.Time
+	if now.Sub(p.since) < m.limit || now.Sub(m.lastActivity) < m.limit {
 		return
 	}
 
-	start, end := m.lastIO, now
+	start, end := m.lastActivity, now
 	for i := range m.members {
 		member := &m.members[i]
 		if member.since.IsZero() {

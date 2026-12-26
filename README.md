@@ -95,7 +95,7 @@ Download `go-judge-shell` from [Release](https://github.com/criyle/go-judge/rele
 
 When `/version` reports `idleLimit: true`, a Linux `/run` request with at least two commands and a pipe mapping can set a top-level `"idleLimit": 2000000000` (two seconds in nanoseconds). Zero or omission disables the check.
 
-This enables proxy forwarding on all mappings. The group is idle when all commands are still running, no pipe makes progress, and each command uses less CPU time than 1% of the idle limit (minimum threshold of 1 ms). Commands killed by the resulting group cancellation report `Idleness Limit Exceeded` with `terminationReason="idleLimit"`. The result does not assign blame to either endpoint.
+This enables proxy forwarding on all mappings. The group is idle when all commands are still running, no pipe makes progress for the idle limit, and each command uses less CPU time than 1% of its observed interval (minimum threshold of 1 ms). Commands killed by the resulting group cancellation report `Idleness Limit Exceeded` with `terminationReason="idleLimit"`. The result does not assign blame to either endpoint.
 
 Allow several CPU sampling intervals of headroom before the clock limit. Idle checks stop at the first process exit. Normal CPU and clock limits still apply.
 

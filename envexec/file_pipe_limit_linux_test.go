@@ -1,8 +1,10 @@
 package envexec
 
 import (
+	"bytes"
 	"context"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -38,6 +40,59 @@ func TestPipeLimitAccountsForQueuedBytesAtExit(t *testing.T) {
 	}
 }
 
+// Fill the receiver's pipe and leave one more pipeful queued upstream.
+// Closing the receiver and processing its exit can both wake the relay.
+func TestPipeCaptureAtReceiverExit(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	tr := pipeTransfers{cancel: cancel}
+	p := Pipe{Out: PipeIndex{Index: 1}, TransferLimit: 1 << 24, Name: "trace", Limit: 1 << 24}
+	r, w, pc, err := tr.connect(0, p, func() (*os.File, error) {
+		return os.CreateTemp(t.TempDir(), "trace")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	defer pc.buffer.Close()
+
+	size, err := unix.FcntlInt(r.Fd(), unix.F_GETPIPE_SZ, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The last byte blocks in the relay before we enqueue the tail.
+	head := bytes.Repeat([]byte("x"), size+1)
+	if _, err := w.Write(head); err != nil {
+		t.Fatal(err)
+	}
+	timeout := time.Now().Add(2 * time.Second)
+	for queuedBytes(w) != 0 || queuedBytes(r) != Size(size) {
+		if time.Now().After(timeout) {
+			t.Fatal("relay did not reach backpressure")
+		}
+		runtime.Gosched()
+	}
+	tail := bytes.Repeat([]byte("y"), size)
+	if _, err := w.Write(tail); err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	runtime.Gosched()
+	tr.inputs[1][0]()
+	tr.Wait()
+	if err := context.Cause(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := *pc.writeErr; err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(pc.buffer.Name())
+	if err != nil || !bytes.Equal(got, append(head, tail...)) {
+		t.Fatalf("received %d captured bytes, want %d: %v", len(got), len(head)+len(tail), err)
+	}
+}
+
 func TestPipeOverflowWhileReceiverBlocked(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
@@ -68,7 +123,7 @@ func TestPipeOverflowWhileReceiverBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr.Go(func() {
-		tr.forward(1, Pipe{TransferLimit: 2}, src, w, nil)
+		tr.forward(1, Pipe{TransferLimit: 2}, src, w, nil, nil)
 	})
 	select {
 	case <-ctx.Done():

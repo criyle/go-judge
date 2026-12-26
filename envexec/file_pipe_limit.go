@@ -4,6 +4,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -17,17 +18,21 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 	p.Limit = min(p.Limit, p.TransferLimit, math.MaxInt64)
 	return proxyPipe(p, newStoreFile, func(p Pipe, src, dst, buffer *os.File) *pipeCollector {
 		done := make(chan struct{})
+		var interrupt func()
 		if !p.Proxy {
 			if t.inputs == nil {
 				t.inputs = make(map[int][]func())
 			}
-			t.inputs[p.Out.Index] = append(t.inputs[p.Out.Index], func() {
-				// Wake either a blocked read or write. Let the relay check bytes
-				// already queued before closing the upstream descriptor.
+			// Both EPIPE and process exit may interrupt the relay. Complete the
+			// wake-up once, before the relay clears its deadline for capture.
+			interrupt = sync.OnceFunc(func() {
 				if src.SetReadDeadline(time.Now()) != nil {
 					src.Close()
 				}
 				dst.Close()
+			})
+			t.inputs[p.Out.Index] = append(t.inputs[p.Out.Index], func() {
+				interrupt()
 				<-done
 			})
 		}
@@ -37,7 +42,7 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 			defer src.Close()
 			defer dst.Close()
 			runWithCPUAffinity(p.CPUSet, func() {
-				writeErr = t.forward(index, p, src, dst, buffer)
+				writeErr = t.forward(index, p, src, dst, buffer, interrupt)
 			})
 		})
 		if buffer == nil {
@@ -47,7 +52,7 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 	})
 }
 
-func (t *pipeTransfers) forward(index int, p Pipe, src, dst, buffer *os.File) (writeErr error) {
+func (t *pipeTransfers) forward(index int, p Pipe, src, dst, buffer *os.File, interrupt func()) (writeErr error) {
 	buf := make([]byte, 32*1024)
 	remaining, capture := p.TransferLimit, p.Limit
 	for {
@@ -88,6 +93,9 @@ func (t *pipeTransfers) forward(index int, p Pipe, src, dst, buffer *os.File) (w
 			return writeErr
 		}
 		if err != nil {
+			if interrupt != nil {
+				interrupt()
+			}
 			// Take a bounded snapshot, never wait for new writes after disconnect.
 			queued := queuedBytes(src)
 			if queued > remaining {

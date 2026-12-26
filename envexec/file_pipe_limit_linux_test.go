@@ -35,14 +35,17 @@ func TestPipeLimitAccountsForQueuedBytesAtExit(t *testing.T) {
 		if overflow != (len(data) > 2) {
 			t.Fatalf("data=%q: unexpected cause %v", data, context.Cause(ctx))
 		}
+		if err := pc.finish(); err != nil {
+			t.Fatal(err)
+		}
 		if captured, err := os.ReadFile(pc.buffer.Name()); err != nil || string(captured) != "ab" {
 			t.Fatalf("capture=%q, err=%v", captured, err)
 		}
 	}
 }
 
-// Fill the receiver's pipe and leave one more pipeful queued upstream.
-// Closing the receiver and processing its exit can both wake the relay.
+// A single blocked write may return a short count when its reader exits.
+// Capture exactly that prefix without letting the writer resume.
 func TestPipeCaptureAtReceiverExit(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
@@ -58,25 +61,29 @@ func TestPipeCaptureAtReceiverExit(t *testing.T) {
 	defer w.Close()
 	defer pc.buffer.Close()
 
-	size, err := unix.FcntlInt(r.Fd(), unix.F_GETPIPE_SZ, 0)
+	down, err := unix.FcntlInt(r.Fd(), unix.F_GETPIPE_SZ, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The last byte blocks in the relay before we enqueue the tail.
-	head := bytes.Repeat([]byte("x"), size+1)
-	if _, err := w.Write(head); err != nil {
+	up, err := unix.FcntlInt(w.Fd(), unix.F_GETPIPE_SZ, 0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	timeout := time.Now().Add(2 * time.Second)
-	for queuedBytes(w) != 0 || queuedBytes(r) != Size(size) {
+	data := bytes.Repeat([]byte("abc"), up+down+32768)
+	written := make(chan int, 1)
+	go func() {
+		n, err := unix.Write(int(w.Fd()), data)
+		if err != nil {
+			t.Errorf("write: %v", err)
+		}
+		written <- n
+	}()
+	timeout := time.Now().Add(3 * time.Second)
+	for queuedBytes(w) != Size(up) || queuedBytes(r) != Size(down) {
 		if time.Now().After(timeout) {
 			t.Fatal("relay did not reach backpressure")
 		}
 		runtime.Gosched()
-	}
-	tail := bytes.Repeat([]byte("y"), size)
-	if _, err := w.Write(tail); err != nil {
-		t.Fatal(err)
 	}
 	r.Close()
 	runtime.Gosched()
@@ -85,12 +92,13 @@ func TestPipeCaptureAtReceiverExit(t *testing.T) {
 	if err := context.Cause(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := *pc.writeErr; err != nil {
+	want := <-written
+	if err := pc.finish(); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(pc.buffer.Name())
-	if err != nil || !bytes.Equal(got, append(head, tail...)) {
-		t.Fatalf("received %d captured bytes, want %d: %v", len(got), len(head)+len(tail), err)
+	if err != nil || want <= 0 || !bytes.Equal(got, data[:want]) {
+		t.Fatalf("captured %d bytes, writer completed %d: %v", len(got), want, err)
 	}
 }
 
@@ -123,6 +131,9 @@ func TestPipeLimitConcurrentFinalWrite(t *testing.T) {
 			r.Close()
 			w.Close()
 			if pc != nil {
+				if err := pc.finish(); err != nil {
+					t.Fatal(err)
+				}
 				pc.buffer.Close()
 			}
 			_, overflow := context.Cause(ctx).(*pipeOverflow)

@@ -2,7 +2,9 @@ package envexec
 
 import (
 	"errors"
+	"io"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -42,21 +44,51 @@ func queuedBytes(src *os.File) Size {
 	return Size(n)
 }
 
-// Linux exposes the unread byte count on either end of a pipe. Pin the
-// writer while closing the only reader, so the final count cannot race
-// with a successful write or with the sender releasing its descriptor.
-func closeAndCount(src, writer *os.File) Size {
+// Close the only reader before counting: reading to save a trace would
+// release a blocked writer. Linux keeps the queued data on the write end.
+func (c *pipeCapture) disconnect(src, writer, buffer *os.File, limit Size) Size {
 	if raw, err := writer.SyscallConn(); err == nil {
-		var n int
+		var queued Size
 		if err := raw.Control(func(fd uintptr) {
 			src.Close()
-			n, _ = unix.IoctlGetInt(int(fd), unix.TIOCINQ)
+			n, _ := unix.IoctlGetInt(int(fd), unix.TIOCINQ)
+			queued = Size(n)
+			if size := min(queued, limit); buffer != nil && size > 0 {
+				c.keepTail(fd, buffer, int64(size))
+			}
 		}); err == nil {
-			return Size(n)
+			return queued
 		}
 	}
-	// The sender has already exited, so the queue is stable.
-	return queuedBytes(src)
+
+	// The sender exited first. Its queue is stable and can be drained now.
+	queued := queuedBytes(src)
+	if n := min(queued, limit); buffer != nil && n > 0 {
+		src.SetReadDeadline(time.Time{})
+		_, c.err = io.CopyN(buffer, src, int64(n))
+	}
+	return queued
+}
+
+// Keep the pipe alive without a reader until the sender has exited. Only
+// then can the collector reopen it for reading without suppressing EPIPE.
+func (c *pipeCapture) keepTail(fd uintptr, buffer *os.File, n int64) {
+	dup, err := unix.FcntlInt(fd, unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		c.err = err
+		return
+	}
+	w := os.NewFile(uintptr(dup), "pipe tail")
+	c.tail = func() error {
+		defer w.Close()
+		r, err := os.OpenFile("/proc/self/fd/"+strconv.Itoa(dup), os.O_RDONLY|unix.O_NONBLOCK, 0)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		_, err = io.CopyN(buffer, r, n)
+		return err
+	}
 }
 
 // If the receiver stops reading, the writer can still fill the upstream

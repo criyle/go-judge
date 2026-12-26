@@ -4,9 +4,7 @@ package envexec
 
 import "os"
 
-func queuedBytes(*os.File) Size { return 0 }
-
-func closeAndCount(_, _ *os.File) Size { return 0 }
+func (*pipeCapture) disconnect(_, _, _ *os.File, _ Size) Size { return 0 }
 
 func (t *pipeTransfers) writeChunk(_ int, _, dst *os.File, b []byte, _ Size) error {
 	_, err := dst.Write(b)

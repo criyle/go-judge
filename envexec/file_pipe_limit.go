@@ -23,8 +23,8 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 			if t.inputs == nil {
 				t.inputs = make(map[int][]func())
 			}
-			// Both EPIPE and process exit may interrupt the relay. Complete the
-			// wake-up once, before the relay clears its deadline for capture.
+			// EPIPE and process exit may race. Finish waking the relay
+			// before it snapshots the pending output.
 			interrupt = sync.OnceFunc(func() {
 				if src.SetReadDeadline(time.Now()) != nil {
 					src.Close()
@@ -36,23 +36,36 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 				<-done
 			})
 		}
-		var writeErr error
+		var capture pipeCapture
 		t.Go(func() {
 			defer close(done)
 			defer src.Close()
 			defer dst.Close()
 			runWithCPUAffinity(p.CPUSet, func() {
-				writeErr = t.forward(index, p, src, writer, dst, buffer, interrupt)
+				capture = t.forward(index, p, src, writer, dst, buffer, interrupt)
 			})
 		})
 		if buffer == nil {
 			return nil
 		}
-		return &pipeCollector{done: done, buffer: buffer, name: p.Name, limit: p.Limit, storage: true, writeErr: &writeErr}
+		return &pipeCollector{done: done, buffer: buffer, name: p.Name, limit: p.Limit, storage: true, finish: capture.finish}
 	})
 }
 
-func (t *pipeTransfers) forward(index int, p Pipe, src, writer, dst, buffer *os.File, interrupt func()) (writeErr error) {
+// Only the relay writes this state. The collector reads it after done.
+type pipeCapture struct {
+	err  error
+	tail func() error
+}
+
+func (c *pipeCapture) finish() error {
+	if c.tail != nil {
+		return c.tail()
+	}
+	return c.err
+}
+
+func (t *pipeTransfers) forward(index int, p Pipe, src, writer, dst, buffer *os.File, interrupt func()) (result pipeCapture) {
 	buf := make([]byte, 32*1024)
 	remaining, capture := p.TransferLimit, p.Limit
 	for {
@@ -74,7 +87,7 @@ func (t *pipeTransfers) forward(index int, p Pipe, src, writer, dst, buffer *os.
 				k := min(capture, Size(n))
 				if _, err := buffer.Write(buf[:k]); err != nil {
 					// A failed capture must not interrupt the actual transfer.
-					writeErr = err
+					result.err = err
 					buffer = nil
 				}
 				capture -= k
@@ -90,29 +103,19 @@ func (t *pipeTransfers) forward(index int, p Pipe, src, writer, dst, buffer *os.
 			}
 		}
 		if overflow || err == io.EOF {
-			return writeErr
+			return result
 		}
 		if err != nil {
 			if interrupt != nil {
 				interrupt()
 			}
-			// Take a bounded snapshot, never wait for new writes after disconnect.
-			queued := queuedBytes(src)
-			if queued > remaining {
-				t.cancel(&pipeOverflow{index: index})
+			if !p.Proxy {
+				queued := result.disconnect(src, writer, buffer, min(remaining, capture))
+				if queued > remaining {
+					t.cancel(&pipeOverflow{index: index})
+				}
 			}
-			if n := min(queued, remaining, capture); buffer != nil && n > 0 {
-				src.SetReadDeadline(time.Time{})
-				tail := &io.LimitedReader{R: src, N: int64(n)}
-				_, writeErr = io.Copy(buffer, tail)
-				remaining -= n - Size(tail.N)
-			}
-			// Capturing the tail can unblock another write. Account for all
-			// bytes accepted up to the point that further writes return EPIPE.
-			if !p.Proxy && closeAndCount(src, writer) > remaining {
-				t.cancel(&pipeOverflow{index: index})
-			}
-			return writeErr
+			return result
 		}
 	}
 }

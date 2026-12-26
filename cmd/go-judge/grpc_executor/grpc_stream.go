@@ -6,6 +6,7 @@ import (
 	"github.com/criyle/go-judge/cmd/go-judge/model"
 	"github.com/criyle/go-judge/cmd/go-judge/stream"
 	"github.com/criyle/go-judge/pb"
+	"github.com/criyle/go-judge/worker"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -172,7 +173,14 @@ func (e *execServer) ExecStream(es pb.Executor_ExecStreamServer) error {
 		es: es,
 	}
 	if err := stream.Start(es.Context(), w, e.worker, e.srcPrefix, e.logger); err != nil {
-		return status.Error(codes.Internal, err.Error())
+		code := codes.Internal
+		switch {
+		case errors.Is(err, worker.ErrInvalidIdleLimit):
+			code = codes.InvalidArgument
+		case errors.Is(err, worker.ErrIdleLimitUnavailable):
+			code = codes.FailedPrecondition
+		}
+		return status.Error(code, err.Error())
 	}
 	return nil
 }

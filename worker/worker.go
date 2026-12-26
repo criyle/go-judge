@@ -219,13 +219,18 @@ func (w *worker) loop(cpuset string) {
 	}
 }
 
+// SupportsIdleLimit lets streaming callers check availability before starting IO.
+func (w *worker) SupportsIdleLimit() bool {
+	return runtime.GOOS == "linux" && !w.disableIdleLimit
+}
+
 func (w *worker) workDoCmd(ctx context.Context, req *Request, cpuset string) Response {
 	w.running.Add(1)
 	defer w.running.Add(-1)
 
 	var rt Response
-	if req.IdleLimit > 0 && (runtime.GOOS != "linux" || w.disableIdleLimit) {
-		rt.Error = fmt.Errorf("idleLimit requires Linux cgroup CPU accounting")
+	if req.IdleLimit > 0 && !w.SupportsIdleLimit() {
+		rt.Error = ErrIdleLimitUnavailable
 	} else if err := req.ValidateIdleLimit(); err != nil {
 		rt.Error = err
 	} else if len(req.Cmd) == 1 {

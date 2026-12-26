@@ -209,6 +209,11 @@ func (h *wsHandle) handleStream(c *gin.Context) {
 	w := &streamWrapper{ctx: ctx, conn: conn, sendCh: make(chan stream.Response)}
 	go w.sendLoop()
 	if err := stream.Start(ctx, w, h.worker, h.srcPrefix, h.logger); err != nil {
+		if errors.Is(err, worker.ErrInvalidIdleLimit) || errors.Is(err, worker.ErrIdleLimitUnavailable) {
+			if err = w.Send(stream.Response{Response: &model.Response{ErrorMsg: err.Error()}}); err == nil {
+				return
+			}
+		}
 		if !isExpectedWSClose(err) {
 			h.logger.Debug("stream start", zap.Error(err))
 			c.Error(err)

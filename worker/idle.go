@@ -10,7 +10,11 @@ import (
 	"github.com/criyle/go-judge/envexec"
 )
 
-var errIdleLimit = errors.New("group idle limit exceeded")
+var (
+	ErrInvalidIdleLimit     = errors.New("invalid idleLimit")
+	ErrIdleLimitUnavailable = errors.New("idleLimit requires Linux cgroup CPU accounting")
+	errIdleLimit            = errors.New("group idle limit exceeded")
+)
 
 // ValidateIdleLimit checks the converted request before submitting it to a worker.
 func (req *Request) ValidateIdleLimit() error {
@@ -18,14 +22,14 @@ func (req *Request) ValidateIdleLimit() error {
 		return nil
 	}
 	if req.IdleLimit < 0 {
-		return fmt.Errorf("idleLimit exceeds maximum duration")
+		return fmt.Errorf("%w: exceeds maximum duration", ErrInvalidIdleLimit)
 	}
 	if len(req.Cmd) < 2 || len(req.PipeMapping) == 0 {
-		return fmt.Errorf("idleLimit requires at least two commands and a pipe mapping")
+		return fmt.Errorf("%w: requires at least two commands and a pipe mapping", ErrInvalidIdleLimit)
 	}
 	for i, p := range req.PipeMapping {
 		if p.In == p.Out {
-			return fmt.Errorf("idleLimit requires distinct endpoints for pipeMapping[%d]", i)
+			return fmt.Errorf("%w: requires distinct endpoints for pipeMapping[%d]", ErrInvalidIdleLimit, i)
 		}
 	}
 	return nil

@@ -92,6 +92,13 @@ func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []strin
 	}
 	defer closeFunc()
 
+	// Reject unsupported limits before Recv or an unstarted output pipe can block.
+	if rq.IdleLimit > 0 {
+		if capable, ok := w.(interface{ SupportsIdleLimit() bool }); !ok || !capable.SupportsIdleLimit() {
+			return worker.ErrIdleLimitUnavailable
+		}
+	}
+
 	if ce := logger.Check(zap.DebugLevel, "request"); ce != nil {
 		ce.Write(zap.String("body", fmt.Sprintf("%+v", rq)))
 	}

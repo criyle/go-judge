@@ -66,6 +66,9 @@ func (c *pipeCapture) finish() error {
 }
 
 func (t *pipeTransfers) forward(index int, p Pipe, src, writer, dst, buffer *os.File, interrupt func()) (result pipeCapture) {
+	var watch pipeWatch
+	watch.start(t, index, src, dst)
+	defer watch.stop()
 	buf := make([]byte, 32*1024)
 	remaining, capture := p.TransferLimit, p.Limit
 	for {
@@ -93,7 +96,7 @@ func (t *pipeTransfers) forward(index int, p Pipe, src, writer, dst, buffer *os.
 				capture -= k
 			}
 			if dst != nil {
-				if write := t.writeChunk(index, src, dst, buf[:n], remaining); write != nil {
+				if write := watch.write(dst, buf[:n], remaining); write != nil {
 					if !p.Proxy {
 						err = write
 					}

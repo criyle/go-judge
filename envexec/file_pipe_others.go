@@ -6,7 +6,11 @@ import "os"
 
 func (*pipeCapture) disconnect(_, _, _ *os.File, _ Size) Size { return 0 }
 
-func (t *pipeTransfers) writeChunk(_ int, _, dst *os.File, b []byte, _ Size) error {
+type pipeWatch struct{}
+
+func (*pipeWatch) start(*pipeTransfers, int, *os.File, *os.File) {}
+func (*pipeWatch) stop()                                         {}
+func (*pipeWatch) write(dst *os.File, b []byte, _ Size) error {
 	_, err := dst.Write(b)
 	return err
 }

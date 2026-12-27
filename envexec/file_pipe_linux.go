@@ -1,11 +1,11 @@
 package envexec
 
 import (
-	"errors"
 	"io"
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -91,21 +91,46 @@ func (c *pipeCapture) keepTail(fd uintptr, buffer *os.File, n int64) {
 	}
 }
 
-// If the receiver stops reading, the writer can still fill the upstream
-// kernel pipe. Check those bytes without consuming them or buffering more.
-func (t *pipeTransfers) writeChunk(index int, src, dst *os.File, b []byte, left Size) error {
-	for {
-		dst.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
-		n, err := dst.Write(b)
-		if !errors.Is(err, os.ErrDeadlineExceeded) {
-			return err
+// Check the upstream queue only when a downstream write stalls. This is
+// a sampling interval, never a deadline for the reader to respond.
+const pipeCheckInterval = 50 * time.Millisecond
+
+type pipeWatch struct {
+	pending atomic.Uint64 // remaining budget + 1 during a write, zero otherwise
+	done    chan struct{}
+}
+
+func (w *pipeWatch) start(t *pipeTransfers, index int, src, dst *os.File) {
+	w.done = make(chan struct{})
+	t.Go(func() {
+		tick := time.NewTicker(pipeCheckInterval)
+		defer tick.Stop()
+		var last uint64
+		for {
+			select {
+			case <-w.done:
+				return
+			case <-tick.C:
+				n := w.pending.Load()
+				// A successful write strictly decreases the remaining budget.
+				if n != 0 && n == last && queuedBytes(src) >= Size(n) && w.pending.Load() == n {
+					t.cancel(&pipeOverflow{index: index})
+					dst.Close()
+					return
+				}
+				last = n
+			}
 		}
-		b = b[n:]
-		if queuedBytes(src) > left {
-			t.cancel(&pipeOverflow{index: index})
-			return os.ErrDeadlineExceeded
-		}
-	}
+	})
+}
+
+func (w *pipeWatch) stop() { close(w.done) }
+
+func (w *pipeWatch) write(dst *os.File, b []byte, left Size) error {
+	w.pending.Store(uint64(left) + 1)
+	_, err := dst.Write(b)
+	w.pending.Store(0)
+	return err
 }
 
 func pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {

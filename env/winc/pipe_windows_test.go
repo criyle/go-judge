@@ -10,6 +10,27 @@ import (
 	"github.com/criyle/go-judge/envexec"
 )
 
+// Start the writer first so the return pipe is still open in the parent.
+// A writer that inherits both ends of that pipe will never read EOF.
+type orderedEnv struct {
+	envexec.Environment
+	started chan struct{}
+	first   bool
+}
+
+func (e orderedEnv) Execve(ctx context.Context, param envexec.ExecveParam) (envexec.Process, error) {
+	if e.first {
+		defer close(e.started)
+	} else {
+		select {
+		case <-e.started:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return e.Environment.Execve(ctx, param)
+}
+
 // Wait for the peer before overflowing so the test exercises a running job.
 func TestPipeGroupCancellation(t *testing.T) {
 	switch os.Getenv("GO_JUDGE_PIPE_ROLE") {
@@ -83,6 +104,12 @@ func TestPipeGroupCancellation(t *testing.T) {
 					{In: envexec.PipeIndex{Fd: 1}, Out: envexec.PipeIndex{Index: 1}, TransferLimit: 1, Proxy: tc.role == "independent"},
 					{In: envexec.PipeIndex{Index: 1, Fd: 1}, Out: envexec.PipeIndex{}},
 				},
+			}
+			if tc.role == "independent" {
+				started := make(chan struct{})
+				for i, c := range g.Cmd {
+					c.Environment = orderedEnv{c.Environment, started, i == 0}
+				}
 			}
 			res, err := g.Run(ctx)
 			if err != nil {

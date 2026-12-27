@@ -224,7 +224,8 @@ func BenchmarkProxyAffinity(b *testing.B) {
 			payload := make([]byte, messageSize)
 			for _, placement := range placements {
 				b.Run(fmt.Sprintf("%s/Msg-%dB/%s", mode.name, messageSize, placement.name), func(b *testing.B) {
-					out1, in1, out2, in2, err := pipe2()
+					var tr pipeTransfers
+					out1, in1, out2, in2, err := tr.pipe2()
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -314,11 +315,12 @@ func BenchmarkProxyBidirectionalAffinity(b *testing.B) {
 			reply := make([]byte, messageSize)
 			for _, placement := range placements {
 				b.Run(fmt.Sprintf("%s/Msg-%dB/%s", mode.name, messageSize, placement.name), func(b *testing.B) {
-					abOut1, abIn1, abOut2, abIn2, err := pipe2()
+					var tr pipeTransfers
+					abOut1, abIn1, abOut2, abIn2, err := tr.pipe2()
 					if err != nil {
 						b.Fatal(err)
 					}
-					baOut1, baIn1, baOut2, baIn2, err := pipe2()
+					baOut1, baIn1, baOut2, baIn2, err := tr.pipe2()
 					if err != nil {
 						b.Fatal(err)
 					}

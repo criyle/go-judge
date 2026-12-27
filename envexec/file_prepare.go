@@ -397,13 +397,13 @@ func countFd(r *Group) ([]int, error) {
 // needs a counting relay, regardless of the requested proxy mode.
 func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*os.File, *os.File, *pipeCollector, error) {
 	if !p.Proxy && p.TransferLimit == 0 {
-		out, in, err := os.Pipe()
+		out, in, err := t.openPipe()
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("pipe: create: %w", err)
 		}
 		return out, in, nil, nil
 	}
-	out1, in1, out2, in2, err := pipe2()
+	out1, in1, out2, in2, err := t.pipe2()
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("pipe: create: %w", err)
 	}
@@ -427,12 +427,12 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 	return out2, in1, pc, nil
 }
 
-func pipe2() (out1 *os.File, in1 *os.File, out2 *os.File, in2 *os.File, err error) {
-	out1, in1, err = os.Pipe()
+func (t *pipeTransfers) pipe2() (out1 *os.File, in1 *os.File, out2 *os.File, in2 *os.File, err error) {
+	out1, in1, err = t.openPipe()
 	if err != nil {
 		return
 	}
-	out2, in2, err = os.Pipe()
+	out2, in2, err = t.openPipe()
 	if err != nil {
 		out1.Close()
 		in1.Close()

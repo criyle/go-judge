@@ -4,6 +4,8 @@ package envexec
 
 import "os"
 
+func (*cmdExit) keepPipeWriters(int, []Pipe) {}
+
 func (*pipeCapture) disconnect(_, _, _ *os.File, _ Size) Size { return 0 }
 
 type pipeWatch struct{}

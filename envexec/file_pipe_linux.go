@@ -30,6 +30,16 @@ func getDevNull() *os.File {
 	return devNull
 }
 
+func (e *cmdExit) keepPipeWriters(index int, pipes []Pipe) {
+	for _, p := range pipes {
+		// Keep the writer available for final accounting until
+		// the sender exits, even with a one-way mapping.
+		if p.In.Index == index && (len(e.readers) != 0 || (p.TransferLimit > 0 && !p.Proxy)) {
+			e.outputs = append(e.outputs, p.In.Fd)
+		}
+	}
+}
+
 // Fd would switch a pollable pipe into blocking mode, making it impossible
 // to interrupt a read promptly when the downstream process exits.
 func queuedBytes(src *os.File) Size {

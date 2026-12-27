@@ -2,7 +2,6 @@ package envexec
 
 import (
 	"context"
-	"runtime"
 	"sort"
 	"sync"
 
@@ -100,15 +99,9 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 			exit := &cmdExit{report: func(at int64) {
 				exitEvents <- exitEvent{index: i, at: at}
 			}}
-			exit.readers = transfers.inputs[i]
-			if runtime.GOOS == "linux" && transfers.inputs != nil {
-				for _, p := range r.Pipes {
-					// Keep the writer available for final accounting until
-					// the sender exits, even with a one-way mapping.
-					if p.In.Index == i && (len(exit.readers) != 0 || (p.TransferLimit > 0 && !p.Proxy)) {
-						exit.outputs = append(exit.outputs, p.In.Fd)
-					}
-				}
+			if transfers.inputs != nil {
+				exit.readers = transfers.inputs[i]
+				exit.keepPipeWriters(i, r.Pipes)
 			}
 			r, err := runSingle(ctx, c, fds[i], pipeToCollect[i], r.NewStoreFile, exit)
 			result[i] = r

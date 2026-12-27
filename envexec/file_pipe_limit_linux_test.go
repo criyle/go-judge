@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"runtime"
 	"testing"
@@ -194,4 +195,42 @@ func TestPipeOverflowWhileReceiverBlocked(t *testing.T) {
 		t.Fatal("blocked write hid overflow")
 	}
 	tr.Wait()
+}
+
+// A slow reader may legitimately pause across several overflow checks.
+func TestPipeSlowReaderResumes(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	tr := pipeTransfers{cancel: cancel}
+	data := bytes.Repeat([]byte("abcd"), 1<<19)
+	r, w, _, err := tr.connect(0, Pipe{Out: PipeIndex{Index: 1}, TransferLimit: Size(len(data))}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.Write(data)
+		w.Close()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("writer did not block: %v", err)
+	case <-ctx.Done():
+		t.Fatal(context.Cause(ctx))
+	case <-time.After(350 * time.Millisecond):
+	}
+	got, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	tr.Wait()
+	if !bytes.Equal(got, data) || ctx.Err() != nil {
+		t.Fatalf("received %d bytes, cause %v", len(got), context.Cause(ctx))
+	}
 }

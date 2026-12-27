@@ -209,7 +209,7 @@ func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, e
 	req = &worker.Request{
 		RequestID:   r.GetRequestID(),
 		Cmd:         make([]worker.Cmd, 0, len(r.GetCmd())),
-		PipeMapping: make([]worker.PipeMap, 0, len(r.GetPipeMapping())),
+		PipeMapping: make([]worker.PipeMap, len(r.GetPipeMapping())),
 	}
 	for _, c := range r.GetCmd() {
 		cm, err := convertPBCmd(c, srcPrefix)
@@ -218,9 +218,8 @@ func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, e
 		}
 		req.Cmd = append(req.Cmd, cm)
 	}
-	for _, p := range r.GetPipeMapping() {
-		pm := convertPBPipeMap(p)
-		req.PipeMapping = append(req.PipeMapping, pm)
+	for i, p := range r.GetPipeMapping() {
+		req.PipeMapping[i] = convertPBPipeMap(p)
 	}
 	if err := req.ValidateTransferLimits(); err != nil {
 		return nil, err

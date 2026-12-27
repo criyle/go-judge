@@ -241,7 +241,7 @@ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 	req := &worker.Request{
 		RequestID:   r.RequestID,
 		Cmd:         make([]worker.Cmd, 0, len(r.Cmd)),
-		PipeMapping: make([]worker.PipeMap, 0, len(r.PipeMapping)),
+		PipeMapping: make([]worker.PipeMap, len(r.PipeMapping)),
 	}
 	for _, c := range r.Cmd {
 		wc, err := convertCmd(c, srcPrefix)
@@ -250,8 +250,8 @@ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 		}
 		req.Cmd = append(req.Cmd, wc)
 	}
-	for _, p := range r.PipeMapping {
-		req.PipeMapping = append(req.PipeMapping, convertPipe(p))
+	for i := range r.PipeMapping {
+		req.PipeMapping[i] = convertPipe(r.PipeMapping[i])
 	}
 	if err := req.ValidateTransferLimits(); err != nil {
 		return nil, err

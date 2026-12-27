@@ -71,9 +71,7 @@ func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector, 
 		}
 	}
 	// Only a cancellation kill is collateral. Preserve faults and local limits.
-	if pipeCancelled && rt.ExitStatus == int(syscall.SIGKILL) &&
-		(rt.Status == runner.StatusTimeLimitExceeded || rt.Status == runner.StatusSignalled) &&
-		rt.Time <= c.TimeLimit && rt.Memory <= c.MemoryLimit {
+	if pipeCancelled {
 		result.Status = StatusGroupCancelled
 	}
 	if result.Time > c.TimeLimit {
@@ -121,13 +119,22 @@ func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, on
 	// Freeze the per-process cause before Result waits for cleanup. A later
 	// overflow in another command must not relabel an independent timeout.
 	cancel()
-	_, pipeCancelled := context.Cause(ctx).(*pipeOverflow)
+	pipeCancelled := IsPipeOverflow(ctx)
 
 	result := process.Result()
 	if onExit != nil {
 		onExit.report(process.FinishedAt())
 	}
-	return result, pipeCancelled && !timedOut
+	if !pipeCancelled || timedOut {
+		return result, false
+	}
+	// Some backends terminate a job without delivering a POSIX signal.
+	if p, ok := process.(interface{ KilledByPipeLimit() bool }); ok {
+		return result, result.Status == runner.StatusNonzeroExitStatus && p.KilledByPipeLimit()
+	}
+	killed := result.ExitStatus == int(syscall.SIGKILL) &&
+		(result.Status == runner.StatusTimeLimitExceeded || result.Status == runner.StatusSignalled)
+	return result, killed
 }
 
 func runSingleExecve(ctx context.Context, m Environment, c *Cmd, fds []*os.File) (Process, error) {

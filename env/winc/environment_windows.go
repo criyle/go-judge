@@ -3,6 +3,7 @@ package winc
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -192,11 +193,18 @@ func (e *Environment) Execve(ctx context.Context, param envexec.ExecveParam) (pr
 		hJob:     hJob,
 	}
 
-	// wait for ctx to terminate
+	// Use a per-job exit code to distinguish a cancellation from an
+	// independent exit(1), even if the two race. Keep the public code 1.
+	pipeCode := binary.LittleEndian.Uint32(random) | 0x80000000
+	terminated := make(chan bool, 1)
 	go func() {
 		select {
 		case <-ctx.Done():
-			windows.TerminateJobObject(hJob, 1)
+			code := uint32(1)
+			if envexec.IsPipeOverflow(ctx) {
+				code = pipeCode
+			}
+			terminated <- windows.TerminateJobObject(hJob, code) == nil
 		case <-done:
 		}
 	}()
@@ -263,6 +271,10 @@ func (e *Environment) Execve(ctx context.Context, param envexec.ExecveParam) (pr
 		if err := windows.GetExitCodeProcess(windows.Handle(processInfo.Process), &exitCode); err != nil {
 			procSet.result = runner.Result{Status: runner.StatusRunnerError, Error: err.Error()}
 			return
+		}
+		if exitCode == pipeCode && envexec.IsPipeOverflow(ctx) && <-terminated {
+			procSet.pipeKilled = true
+			exitCode = 1
 		}
 		if exitCode != 0 {
 			result.Status = runner.StatusNonzeroExitStatus

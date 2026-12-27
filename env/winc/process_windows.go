@@ -11,12 +11,16 @@ import (
 var _ envexec.Process = &process{}
 
 type process struct {
+	pipeKilled bool
 	done       chan struct{}
 	result     envexec.RunnerResult
 	finishedAt int64
 	hJob       windows.Handle
 	hProcess   windows.Handle
 }
+
+// KilledByPipeLimit is queried after Result has waited for completion.
+func (p *process) KilledByPipeLimit() bool { return p.pipeKilled }
 
 func (p *process) Done() <-chan struct{} {
 	return p.done

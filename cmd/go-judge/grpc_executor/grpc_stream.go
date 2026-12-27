@@ -15,7 +15,8 @@ import (
 var _ stream.Stream = &streamWrapper{}
 
 type streamWrapper struct {
-	es pb.Executor_ExecStreamServer
+	es              pb.Executor_ExecStreamServer
+	invalidArgument bool
 }
 
 func (sw *streamWrapper) Send(r stream.Response) error {
@@ -44,7 +45,13 @@ func (sw *streamWrapper) Recv() (*stream.Request, error) {
 	}
 	switch req.WhichRequest() {
 	case pb.StreamRequest_ExecRequest_case:
-		return &stream.Request{Request: convertPBStreamRequest(req.GetExecRequest())}, nil
+		r, err := convertPBStreamRequest(req.GetExecRequest())
+		if err != nil {
+			// Classify only invalid pipe mappings. Other stream errors keep their existing status.
+			sw.invalidArgument = true
+			return nil, err
+		}
+		return &stream.Request{Request: r}, nil
 	case pb.StreamRequest_ExecInput_case:
 		return &stream.Request{Input: &stream.InputRequest{
 			Index:   int(req.GetExecInput().GetIndex()),
@@ -66,7 +73,7 @@ func (sw *streamWrapper) Recv() (*stream.Request, error) {
 	return nil, errors.ErrUnsupported
 }
 
-func convertPBStreamRequest(req *pb.Request) *model.Request {
+func convertPBStreamRequest(req *pb.Request) (*model.Request, error) {
 	ret := &model.Request{
 		RequestID: req.GetRequestID(),
 	}
@@ -92,7 +99,12 @@ func convertPBStreamRequest(req *pb.Request) *model.Request {
 			CopyOutDir:        cmd.GetCopyOutDir(),
 		})
 	}
-	for _, p := range req.GetPipeMapping() {
+	for i, p := range req.GetPipeMapping() {
+		if p.GetTransferLimit() > 0 {
+			if err := worker.ValidateTransferLimit(convertPBPipeMap(p), i, len(ret.Cmd)); err != nil {
+				return nil, err
+			}
+		}
 		ret.PipeMapping = append(ret.PipeMapping, model.PipeMap{
 			In:              convertPBStreamPipeIndex(p.GetIn()),
 			Out:             convertPBStreamPipeIndex(p.GetOut()),
@@ -103,7 +115,7 @@ func convertPBStreamRequest(req *pb.Request) *model.Request {
 			DisableZeroCopy: p.GetDisableZeroCopy(),
 		})
 	}
-	return ret
+	return ret, nil
 }
 
 func convertPBStreamPipeIndex(pi *pb.Request_PipeMap_PipeIndex) model.PipeIndex {
@@ -173,7 +185,7 @@ func (e *execServer) ExecStream(es pb.Executor_ExecStreamServer) error {
 		es: es,
 	}
 	if err := stream.Start(es.Context(), w, e.worker, e.srcPrefix, e.logger); err != nil {
-		if errors.Is(err, worker.ErrInvalidTransferLimit) {
+		if w.invalidArgument {
 			return status.Error(codes.InvalidArgument, err.Error())
 		}
 		return status.Error(codes.Internal, err.Error())

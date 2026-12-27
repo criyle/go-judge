@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,25 +51,33 @@ type Request struct {
 	PipeMapping []PipeMap
 }
 
-// ErrInvalidTransferLimit marks a pipe configuration that cannot enforce its limit.
-var ErrInvalidTransferLimit = errors.New("invalid transferLimit")
-
-// ValidateTransferLimits checks only mappings with a hard transfer limit.
+// ValidateTransferLimits also covers callers that submit directly to the worker.
 func (r *Request) ValidateTransferLimits() error {
-	for i, p := range r.PipeMapping {
-		if p.TransferLimit == 0 {
+	for i := range r.PipeMapping {
+		if r.PipeMapping[i].TransferLimit == 0 {
 			continue
 		}
-		if len(r.Cmd) < 2 {
-			return fmt.Errorf("%w: pipeMapping[%d] requires at least two commands", ErrInvalidTransferLimit, i)
+		if err := ValidateTransferLimit(r.PipeMapping[i], i, len(r.Cmd)); err != nil {
+			return err
 		}
-		if p.In == p.Out {
-			return fmt.Errorf("%w: pipeMapping[%d] requires distinct endpoints", ErrInvalidTransferLimit, i)
-		}
-		for _, end := range [...]PipeIndex{p.In, p.Out} {
-			if end.Index < 0 || end.Index >= len(r.Cmd) || end.Fd < 0 {
-				return fmt.Errorf("%w: pipeMapping[%d] invalid endpoint %d/%d", ErrInvalidTransferLimit, i, end.Index, end.Fd)
-			}
+	}
+	return nil
+}
+
+// ValidateTransferLimit checks whether a mapping can enforce its byte limit.
+func ValidateTransferLimit(p PipeMap, index, commands int) error {
+	if p.TransferLimit == 0 {
+		return nil
+	}
+	if commands < 2 {
+		return fmt.Errorf("invalid transferLimit: pipeMapping[%d] requires at least two commands", index)
+	}
+	if p.In == p.Out {
+		return fmt.Errorf("invalid transferLimit: pipeMapping[%d] requires distinct endpoints", index)
+	}
+	for _, end := range [...]PipeIndex{p.In, p.Out} {
+		if end.Index < 0 || end.Index >= commands || end.Fd < 0 {
+			return fmt.Errorf("invalid transferLimit: pipeMapping[%d] invalid endpoint %d/%d", index, end.Index, end.Fd)
 		}
 	}
 	return nil

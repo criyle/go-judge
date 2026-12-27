@@ -3,6 +3,7 @@ package worker
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/criyle/go-judge/envexec"
@@ -21,7 +22,7 @@ func TestRejectInvalidTransferLimits(t *testing.T) {
 	} {
 		req := &Request{RequestID: "test", Cmd: make([]Cmd, tc.commands), PipeMapping: []PipeMap{{In: tc.in, Out: tc.out, TransferLimit: 1}}}
 		res := (&worker{}).workDoCmd(t.Context(), req, "")
-		if !errors.Is(res.Error, ErrInvalidTransferLimit) || res.RequestID != req.RequestID {
+		if res.Error == nil || !strings.Contains(res.Error.Error(), "pipeMapping[0]") || res.RequestID != req.RequestID {
 			t.Fatalf("%+v: unexpected response %+v", tc, res)
 		}
 		req.PipeMapping[0].TransferLimit = 0

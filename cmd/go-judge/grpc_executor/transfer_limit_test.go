@@ -32,7 +32,11 @@ func TestPipeTransferLimit(t *testing.T) {
 	}.Build()
 	rpc := pb.Request_builder{Cmd: []*pb.Request_CmdType{{}, {}}, PipeMapping: []*pb.Request_PipeMap{p}}.Build()
 	check(convertPBRequest(rpc, nil))
-	check(model.ConvertRequest(convertPBStreamRequest(rpc), nil))
+	r, err := convertPBStreamRequest(rpc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(model.ConvertRequest(r, nil))
 }
 
 type transferLimitStream struct {
@@ -63,6 +67,16 @@ func TestInvalidTransferLimit(t *testing.T) {
 	req.SetCmd([]*pb.Request_CmdType{{}, {}})
 	pipe.SetOut(pipe.GetIn())
 	check()
+}
+
+func TestStreamErrorWithoutTransferLimit(t *testing.T) {
+	// A request conversion error unrelated to pipe limits keeps the original stream status.
+	req := pb.Request_builder{Cmd: []*pb.Request_CmdType{{}}, PipeMapping: []*pb.Request_PipeMap{{}}}.Build()
+	req.GetCmd()[0].SetFiles([]*pb.Request_File{{}})
+	server := &execServer{}
+	if err := server.ExecStream(&transferLimitStream{req: req}); status.Code(err) != codes.Internal {
+		t.Fatalf("ExecStream returned %v, want Internal", err)
+	}
 }
 
 func TestPipeTransferStatus(t *testing.T) {

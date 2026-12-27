@@ -393,21 +393,16 @@ func countFd(r *Group) ([]int, error) {
 	return fdCount, nil
 }
 
-func pipe(p Pipe, newStoreFile NewStoreFile) (out *os.File, in *os.File, pc *pipeCollector, err error) {
-	if p.Proxy {
-		return proxyPipe(p, newStoreFile, nil)
+// connect sets up each mapping once. Only a positive transfer limit
+// needs a counting relay, regardless of the requested proxy mode.
+func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*os.File, *os.File, *pipeCollector, error) {
+	if !p.Proxy && p.TransferLimit == 0 {
+		out, in, err := os.Pipe()
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("pipe: create: %w", err)
+		}
+		return out, in, nil, nil
 	}
-
-	out, in, err = os.Pipe()
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("pipe: create: %w", err)
-	}
-	return out, in, nil, nil
-}
-
-type relayFunc func(src, writer, dst, buffer *os.File) *pipeCollector
-
-func proxyPipe(p Pipe, newStoreFile NewStoreFile, relay relayFunc) (*os.File, *os.File, *pipeCollector, error) {
 	out1, in1, out2, in2, err := pipe2()
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("pipe: create: %w", err)
@@ -420,13 +415,16 @@ func proxyPipe(p Pipe, newStoreFile NewStoreFile, relay relayFunc) (*os.File, *o
 			return nil, nil, nil, fmt.Errorf("pipe: create store file: %w", err)
 		}
 	}
-	if relay != nil {
-		return out2, in1, relay(out1, in1, in2, buffer), nil
+	var pc *pipeCollector
+	switch {
+	case p.TransferLimit > 0:
+		pc = t.startRelay(index, p, relayFiles{src: out1, writer: in1, dst: in2, buffer: buffer})
+	case p.DisableZeroCopy:
+		pc = pipeProxy(p, out1, in2, buffer)
+	default:
+		pc = pipeProxyZeroCopy(p, out1, in2, buffer)
 	}
-	if p.DisableZeroCopy {
-		return out2, in1, pipeProxy(p, out1, in2, buffer), nil
-	}
-	return out2, in1, pipeProxyZeroCopy(p, out1, in2, buffer), nil
+	return out2, in1, pc, nil
 }
 
 func pipe2() (out1 *os.File, in1 *os.File, out2 *os.File, in2 *os.File, err error) {

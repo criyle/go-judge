@@ -45,11 +45,12 @@ func TestProxyDataIntegrity(t *testing.T) {
 				Limit:           Size(limit),
 			}
 
+			var tr pipeTransfers
 			newStore := func() (*os.File, error) {
 				return os.OpenFile(sideBufferFile.Name(), os.O_WRONLY|os.O_TRUNC, 0666)
 			}
 
-			outPipe, inPipe, pc, err := pipe(p, newStore)
+			outPipe, inPipe, pc, err := tr.connect(0, p, newStore)
 			if err != nil {
 				t.Fatalf("Failed to create pipe: %v", err)
 			}
@@ -130,11 +131,12 @@ func TestProxyDrainOnConsumerExit(t *testing.T) {
 				Limit:           Size(limit),
 			}
 
+			var tr pipeTransfers
 			newStore := func() (*os.File, error) {
 				return os.OpenFile(sideBufferFile.Name(), os.O_WRONLY|os.O_TRUNC, 0666)
 			}
 
-			outPipe, inPipe, pc, err := pipe(p, newStore)
+			outPipe, inPipe, pc, err := tr.connect(0, p, newStore)
 			if err != nil {
 				t.Fatalf("Failed to create pipe: %v", err)
 			}

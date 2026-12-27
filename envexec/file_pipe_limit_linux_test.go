@@ -176,7 +176,7 @@ func TestPipeOverflowWhileReceiverBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr.Go(func() {
-		tr.forward(1, Pipe{TransferLimit: 2}, src, in, w, nil, nil)
+		tr.forward(1, Pipe{TransferLimit: 2}, relayFiles{src: src, writer: in, dst: w}, nil)
 	})
 	select {
 	case <-ctx.Done():

@@ -8,48 +8,47 @@ import (
 	"time"
 )
 
-// Only limited mappings need a counting relay. Other mappings keep their
-// existing direct, zero-copy or standard proxy path.
-func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*os.File, *os.File, *pipeCollector, error) {
-	if p.TransferLimit == 0 {
-		return pipe(p, newStoreFile)
-	}
+type relayFiles struct {
+	src, writer *os.File // upstream read and write ends
+	dst         *os.File // downstream write end
+	buffer      *os.File // optional recording
+}
+
+func (t *pipeTransfers) startRelay(index int, p Pipe, f relayFiles) *pipeCollector {
 	// Recorded bytes cannot exceed the transfer limit or the signed file size.
 	p.Limit = min(p.Limit, p.TransferLimit, math.MaxInt64)
-	return proxyPipe(p, newStoreFile, func(src, writer, dst, buffer *os.File) *pipeCollector {
-		done := make(chan struct{})
-		var interrupt func()
-		if !p.Proxy {
-			if t.inputs == nil {
-				t.inputs = make(map[int][]func())
+	done := make(chan struct{})
+	var interrupt func()
+	if !p.Proxy {
+		if t.inputs == nil {
+			t.inputs = make(map[int][]func())
+		}
+		// EPIPE and process exit may race. Finish waking the relay
+		// before it snapshots the pending output.
+		interrupt = sync.OnceFunc(func() {
+			if f.src.SetReadDeadline(time.Now()) != nil {
+				f.src.Close()
 			}
-			// EPIPE and process exit may race. Finish waking the relay
-			// before it snapshots the pending output.
-			interrupt = sync.OnceFunc(func() {
-				if src.SetReadDeadline(time.Now()) != nil {
-					src.Close()
-				}
-				dst.Close()
-			})
-			t.inputs[p.Out.Index] = append(t.inputs[p.Out.Index], func() {
-				interrupt()
-				<-done
-			})
-		}
-		var capture pipeCapture
-		t.Go(func() {
-			defer close(done)
-			defer src.Close()
-			defer dst.Close()
-			runWithCPUAffinity(p.CPUSet, func() {
-				capture = t.forward(index, p, src, writer, dst, buffer, interrupt)
-			})
+			f.dst.Close()
 		})
-		if buffer == nil {
-			return nil
-		}
-		return &pipeCollector{done: done, buffer: buffer, name: p.Name, limit: p.Limit, storage: true, finish: capture.finish}
+		t.inputs[p.Out.Index] = append(t.inputs[p.Out.Index], func() {
+			interrupt()
+			<-done
+		})
+	}
+	var capture pipeCapture
+	t.Go(func() {
+		defer close(done)
+		defer f.src.Close()
+		defer f.dst.Close()
+		runWithCPUAffinity(p.CPUSet, func() {
+			capture = t.forward(index, p, f, interrupt)
+		})
 	})
+	if f.buffer == nil {
+		return nil
+	}
+	return &pipeCollector{done: done, buffer: f.buffer, name: p.Name, limit: p.Limit, storage: true, finish: capture.finish}
 }
 
 // Only the relay writes this state. The collector reads it after done.
@@ -67,7 +66,8 @@ func (c *pipeCapture) finish() error {
 
 const pipeBufferSize = 32 * 1024
 
-func (t *pipeTransfers) forward(index int, p Pipe, src, writer, dst, buffer *os.File, interrupt func()) (result pipeCapture) {
+func (t *pipeTransfers) forward(index int, p Pipe, f relayFiles, interrupt func()) (result pipeCapture) {
+	src, dst, buffer := f.src, f.dst, f.buffer
 	var watch pipeWatch
 	watch.start(t, index, src, dst)
 	defer watch.stop()
@@ -115,7 +115,7 @@ func (t *pipeTransfers) forward(index int, p Pipe, src, writer, dst, buffer *os.
 				interrupt()
 			}
 			if !p.Proxy {
-				queued := result.disconnect(src, writer, buffer, min(remaining, capture))
+				queued := result.disconnect(src, f.writer, buffer, min(remaining, capture))
 				if queued > remaining {
 					t.cancel(&pipeOverflow{index: index})
 				}

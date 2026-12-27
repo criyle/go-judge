@@ -103,6 +103,7 @@ const (
 	Response_Result_JudgementFailed     Response_Result_StatusType = 11 // Not used
 	Response_Result_InvalidInteraction  Response_Result_StatusType = 12 // Not used
 	Response_Result_InternalError       Response_Result_StatusType = 13
+	Response_Result_GroupCancelled      Response_Result_StatusType = 15
 )
 
 // Enum value maps for Response_Result_StatusType.
@@ -122,6 +123,7 @@ var (
 		11: "JudgementFailed",
 		12: "InvalidInteraction",
 		13: "InternalError",
+		15: "GroupCancelled",
 	}
 	Response_Result_StatusType_value = map[string]int32{
 		"Invalid":             0,
@@ -138,6 +140,7 @@ var (
 		"JudgementFailed":     11,
 		"InvalidInteraction":  12,
 		"InternalError":       13,
+		"GroupCancelled":      15,
 	}
 )
 
@@ -336,24 +339,20 @@ func (b0 Response_FileError_builder) Build() *Response_FileError {
 }
 
 type Response_Result struct {
-	state                        protoimpl.MessageState     `protogen:"opaque.v1"`
-	xxx_hidden_Status            Response_Result_StatusType `protobuf:"varint,1,opt,name=status,enum=pb.Response_Result_StatusType"`
-	xxx_hidden_ExitStatus        int32                      `protobuf:"varint,2,opt,name=exitStatus"`
-	xxx_hidden_Error             string                     `protobuf:"bytes,3,opt,name=error"`
-	xxx_hidden_Time              uint64                     `protobuf:"varint,4,opt,name=time"`
-	xxx_hidden_RunTime           uint64                     `protobuf:"varint,8,opt,name=runTime"`
-	xxx_hidden_ProcPeak          uint64                     `protobuf:"varint,10,opt,name=procPeak"`
-	xxx_hidden_Memory            uint64                     `protobuf:"varint,5,opt,name=memory"`
-	xxx_hidden_Files             map[string][]byte          `protobuf:"bytes,6,rep,name=files" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	xxx_hidden_FileIDs           map[string]string          `protobuf:"bytes,7,rep,name=fileIDs" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	xxx_hidden_FileError         *[]*Response_FileError     `protobuf:"bytes,9,rep,name=fileError"`
-	xxx_hidden_ExitOrder         int32                      `protobuf:"varint,11,opt,name=exitOrder"`
-	xxx_hidden_TerminationReason string                     `protobuf:"bytes,12,opt,name=terminationReason"`
-	xxx_hidden_PipeIndex         int32                      `protobuf:"varint,13,opt,name=pipeIndex"`
-	XXX_raceDetectHookData       protoimpl.RaceDetectHookData
-	XXX_presence                 [1]uint32
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	state                 protoimpl.MessageState     `protogen:"opaque.v1"`
+	xxx_hidden_Status     Response_Result_StatusType `protobuf:"varint,1,opt,name=status,enum=pb.Response_Result_StatusType"`
+	xxx_hidden_ExitStatus int32                      `protobuf:"varint,2,opt,name=exitStatus"`
+	xxx_hidden_Error      string                     `protobuf:"bytes,3,opt,name=error"`
+	xxx_hidden_Time       uint64                     `protobuf:"varint,4,opt,name=time"`
+	xxx_hidden_RunTime    uint64                     `protobuf:"varint,8,opt,name=runTime"`
+	xxx_hidden_ProcPeak   uint64                     `protobuf:"varint,10,opt,name=procPeak"`
+	xxx_hidden_Memory     uint64                     `protobuf:"varint,5,opt,name=memory"`
+	xxx_hidden_Files      map[string][]byte          `protobuf:"bytes,6,rep,name=files" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_FileIDs    map[string]string          `protobuf:"bytes,7,rep,name=fileIDs" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_FileError  *[]*Response_FileError     `protobuf:"bytes,9,rep,name=fileError"`
+	xxx_hidden_ExitOrder  int32                      `protobuf:"varint,11,opt,name=exitOrder"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *Response_Result) Reset() {
@@ -460,20 +459,6 @@ func (x *Response_Result) GetExitOrder() int32 {
 	return 0
 }
 
-func (x *Response_Result) GetTerminationReason() string {
-	if x != nil {
-		return x.xxx_hidden_TerminationReason
-	}
-	return ""
-}
-
-func (x *Response_Result) GetPipeIndex() int32 {
-	if x != nil {
-		return x.xxx_hidden_PipeIndex
-	}
-	return 0
-}
-
 func (x *Response_Result) SetStatus(v Response_Result_StatusType) {
 	x.xxx_hidden_Status = v
 }
@@ -518,27 +503,6 @@ func (x *Response_Result) SetExitOrder(v int32) {
 	x.xxx_hidden_ExitOrder = v
 }
 
-func (x *Response_Result) SetTerminationReason(v string) {
-	x.xxx_hidden_TerminationReason = v
-}
-
-func (x *Response_Result) SetPipeIndex(v int32) {
-	x.xxx_hidden_PipeIndex = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 12, 13)
-}
-
-func (x *Response_Result) HasPipeIndex() bool {
-	if x == nil {
-		return false
-	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 12)
-}
-
-func (x *Response_Result) ClearPipeIndex() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 12)
-	x.xxx_hidden_PipeIndex = 0
-}
-
 type Response_Result_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -552,11 +516,9 @@ type Response_Result_builder struct {
 	Files      map[string][]byte
 	FileIDs    map[string]string
 	FileError  []*Response_FileError
-	// 1-based completion order within a grouped run; zero means unknown.
-	ExitOrder         int32
-	TerminationReason string
-	// Zero-based index into Request.pipeMapping, only present on the writer.
-	PipeIndex *int32
+	// 1-based completion order, zero if unknown. For a pipe output limit
+	// violation, -(i+1) identifies the offending pipeMapping entry i.
+	ExitOrder int32
 }
 
 func (b0 Response_Result_builder) Build() *Response_Result {
@@ -574,11 +536,6 @@ func (b0 Response_Result_builder) Build() *Response_Result {
 	x.xxx_hidden_FileIDs = b.FileIDs
 	x.xxx_hidden_FileError = &b.FileError
 	x.xxx_hidden_ExitOrder = b.ExitOrder
-	x.xxx_hidden_TerminationReason = b.TerminationReason
-	if b.PipeIndex != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 12, 13)
-		x.xxx_hidden_PipeIndex = *b.PipeIndex
-	}
 	return m0
 }
 
@@ -586,7 +543,7 @@ var File_response_proto protoreflect.FileDescriptor
 
 const file_response_proto_rawDesc = "" +
 	"\n" +
-	"\x0eresponse.proto\x12\x02pb\x1a!google/protobuf/go_features.proto\"\xd7\n" +
+	"\x0eresponse.proto\x12\x02pb\x1a!google/protobuf/go_features.proto\"\x98\n" +
 	"\n" +
 	"\bResponse\x12\x1c\n" +
 	"\trequestID\x18\x01 \x01(\tR\trequestID\x12-\n" +
@@ -606,7 +563,7 @@ const file_response_proto_rawDesc = "" +
 	"\x11CopyOutCreateFile\x10\x06\x12\x16\n" +
 	"\x12CopyOutCopyContent\x10\a\x12\x17\n" +
 	"\x13CollectSizeExceeded\x10\b\x12\v\n" +
-	"\aSymlink\x10\t\x1a\x8c\a\n" +
+	"\aSymlink\x10\t\x1a\xcd\x06\n" +
 	"\x06Result\x126\n" +
 	"\x06status\x18\x01 \x01(\x0e2\x1e.pb.Response.Result.StatusTypeR\x06status\x12\x1e\n" +
 	"\n" +
@@ -621,16 +578,14 @@ const file_response_proto_rawDesc = "" +
 	"\x05files\x18\x06 \x03(\v2\x1e.pb.Response.Result.FilesEntryR\x05files\x12:\n" +
 	"\afileIDs\x18\a \x03(\v2 .pb.Response.Result.FileIDsEntryR\afileIDs\x124\n" +
 	"\tfileError\x18\t \x03(\v2\x16.pb.Response.FileErrorR\tfileError\x12\x1c\n" +
-	"\texitOrder\x18\v \x01(\x05R\texitOrder\x12,\n" +
-	"\x11terminationReason\x18\f \x01(\tR\x11terminationReason\x12#\n" +
-	"\tpipeIndex\x18\r \x01(\x05B\x05\xaa\x01\x02\b\x01R\tpipeIndex\x1a8\n" +
+	"\texitOrder\x18\v \x01(\x05R\texitOrder\x1a8\n" +
 	"\n" +
 	"FilesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\x1a:\n" +
 	"\fFileIDsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa2\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb6\x02\n" +
 	"\n" +
 	"StatusType\x12\v\n" +
 	"\aInvalid\x10\x00\x12\f\n" +
@@ -647,7 +602,8 @@ const file_response_proto_rawDesc = "" +
 	"\x12\x13\n" +
 	"\x0fJudgementFailed\x10\v\x12\x16\n" +
 	"\x12InvalidInteraction\x10\f\x12\x11\n" +
-	"\rInternalError\x10\rB)Z\x1dgithub.com/criyle/go-judge/pb\x92\x03\a\xd2>\x02\x10\x03\b\x02b\beditionsp\xe8\a"
+	"\rInternalError\x10\r\x12\x12\n" +
+	"\x0eGroupCancelled\x10\x0fB)Z\x1dgithub.com/criyle/go-judge/pb\x92\x03\a\xd2>\x02\x10\x03\b\x02b\beditionsp\xe8\a"
 
 var file_response_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_response_proto_msgTypes = make([]protoimpl.MessageInfo, 5)

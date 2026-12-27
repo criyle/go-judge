@@ -36,13 +36,8 @@ func TestPipeTransferResult(t *testing.T) {
 	if !preparePipeNames(pipes, 1)[0]["capture"] {
 		t.Fatal("missing copy from implicitly proxied pipe")
 	}
-	index := 0
-	res := (&worker{}).convertResult(envexec.Result{
-		Status:            envexec.StatusOutputLimitExceeded,
-		TerminationReason: "pipeOutputLimit",
-		PipeIndex:         &index,
-	}, Cmd{})
-	if res.Status != envexec.StatusOutputLimitExceeded || res.TerminationReason != "pipeOutputLimit" || res.PipeIndex == nil || *res.PipeIndex != 0 {
+	res := (&worker{}).convertResult(envexec.Result{Status: envexec.StatusOutputLimitExceeded, ExitOrder: -1}, Cmd{})
+	if res.Status != envexec.StatusOutputLimitExceeded || res.ExitOrder != -1 {
 		t.Fatalf("lost pipe limit result: %+v", res)
 	}
 }

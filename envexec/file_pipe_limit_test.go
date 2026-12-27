@@ -185,9 +185,10 @@ func TestPipeCancellationReason(t *testing.T) {
 		signal        int
 		cpu           time.Duration
 		timeout, late bool
-		reason        string
+		want          string
 	}{
-		{"cancelled", runner.StatusTimeLimitExceeded, 9, 0, false, false, "groupCancelled"},
+		{"cancelled", runner.StatusTimeLimitExceeded, 9, 0, false, false, "Group Cancelled"},
+		{"independent exit", runner.StatusNonzeroExitStatus, 1, 0, false, false, ""},
 		{"segfault", runner.StatusSignalled, 11, 0, false, false, ""},
 		{"cpu signal", runner.StatusTimeLimitExceeded, 24, 0, false, false, ""},
 		{"cpu exceeded", runner.StatusTimeLimitExceeded, 9, 2 * time.Second, false, false, ""},
@@ -208,7 +209,11 @@ func TestPipeCancellationReason(t *testing.T) {
 				return tt.timeout
 			}}
 			got, err := runSingle(ctx, c, nil, nil, nil, nil)
-			if err != nil || got.TerminationReason != tt.reason || got.Status != convertStatus(tt.status) {
+			want := tt.want
+			if want == "" {
+				want = convertStatus(tt.status).String()
+			}
+			if err != nil || got.Status.String() != want {
 				t.Fatalf("unexpected result: %+v, %v", got, err)
 			}
 		})

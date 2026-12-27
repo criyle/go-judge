@@ -99,7 +99,7 @@ docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge cr
 
 当 `/version` 中的 `pipeTransferLimit` 为 `true` 时，可在 `/run` 的每条 `pipeMapping` 中单独设置 `transferLimit`（字节）。省略或设为零时沿用原行为。正值会为该方向启用代理，`max` 仍只控制具名记录的留存量。
 
-例如，设置 `"transferLimit": 65536` 时允许恰好写入 65536 字节。检测到第 65537 字节时停止转发并取消整组。写入方（`in.index`）返回 `Output Limit Exceeded`、`terminationReason="pipeOutputLimit"` 和从零开始的映射编号 `pipeIndex`。因本次取消被终止的对端可通过 `terminationReason="groupCancelled"` 识别。
+例如，设置 `"transferLimit": 65536` 时允许恰好写入 65536 字节。检测到第 65537 字节时停止转发并取消整组。写入方（`in.index`）返回 `Output Limit Exceeded`。仅管道超限时，`exitOrder` 为负数，`-(i+1)` 表示从零开始的第 `i` 条映射（第一条为 `-1`）。被连带终止的进程返回 `Group Cancelled`。其他结果的 `exitOrder` 仍是从 1 开始的退出顺序，0 表示未知。
 
 ### /run 接口返回状态
 
@@ -118,6 +118,8 @@ docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge cr
 - Non Zero Exit Status: 程序用非 0 返回值退出
 - Signalled: 程序收到结束信号而退出（例如 `SIGSEGV`）
 - Dangerous Syscall: 程序被 `seccomp` 过滤器结束（默认不启用）
+- Group Cancelled
+  同组其他进程的管道输出超限，导致本进程被终止。
 - Internal Error:
   - 指定程序路径不存在
   - 或者容器创建失败（比如使用非特权 docker）

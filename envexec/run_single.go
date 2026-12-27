@@ -74,7 +74,7 @@ func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector, 
 	if pipeCancelled && rt.ExitStatus == int(syscall.SIGKILL) &&
 		(rt.Status == runner.StatusTimeLimitExceeded || rt.Status == runner.StatusSignalled) &&
 		rt.Time <= c.TimeLimit && rt.Memory <= c.MemoryLimit {
-		result.TerminationReason = "groupCancelled"
+		result.Status = StatusGroupCancelled
 	}
 	if result.Time > c.TimeLimit {
 		result.Status = StatusTimeLimitExceeded

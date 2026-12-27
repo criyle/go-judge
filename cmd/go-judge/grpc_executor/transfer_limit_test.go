@@ -65,28 +65,37 @@ func TestInvalidTransferLimit(t *testing.T) {
 	check()
 }
 
-func TestPipeOverflowIndexZero(t *testing.T) {
-	index := 0
-	res, err := model.ConvertResponse(worker.Response{Results: []worker.Result{
-		{Status: envexec.StatusOutputLimitExceeded, TerminationReason: "pipeOutputLimit", PipeIndex: &index},
-		{Status: envexec.StatusAccepted},
-	}}, false)
+func TestPipeTransferStatus(t *testing.T) {
+	cancelled, err := envexec.StringToStatus("Group Cancelled")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, r := range res.Results {
+	for _, tt := range []struct {
+		status envexec.Status
+		name   string
+		number int32
+		order  int
+	}{
+		{envexec.StatusOutputLimitExceeded, "Output Limit Exceeded", 6, -1},
+		{envexec.StatusOutputLimitExceeded, "Output Limit Exceeded", 6, -3},
+		{envexec.StatusOutputLimitExceeded, "Output Limit Exceeded", 6, 2},
+		{cancelled, "Group Cancelled", 15, 1},
+		{envexec.StatusNonzeroExitStatus, "Nonzero Exit Status", 8, 1},
+	} {
+		res, err := model.ConvertResponse(worker.Response{Results: []worker.Result{{Status: tt.status, ExitOrder: tt.order}}}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := res.Results[0]
 		data, err := json.Marshal(r)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var fields map[string]json.RawMessage
+		var fields map[string]any
 		if err := json.Unmarshal(data, &fields); err != nil {
 			t.Fatal(err)
 		}
-		if i == 0 && (string(fields["pipeIndex"]) != "0" || string(fields["terminationReason"]) != `"pipeOutputLimit"`) {
-			t.Fatalf("unexpected response %s", data)
-		}
-		if i == 1 && (fields["pipeIndex"] != nil || fields["terminationReason"] != nil) {
+		if fields["status"] != tt.name || fields["exitOrder"] != float64(tt.order) || fields["pipeIndex"] != nil || fields["terminationReason"] != nil {
 			t.Fatalf("unexpected response %s", data)
 		}
 		rpc, err := convertPBResult(r)
@@ -97,12 +106,12 @@ func TestPipeOverflowIndexZero(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var out pb.Response_Result
-		if err := proto.Unmarshal(data, &out); err != nil {
+		var got pb.Response_Result
+		if err := proto.Unmarshal(data, &got); err != nil {
 			t.Fatal(err)
 		}
-		if out.HasPipeIndex() != (i == 0) || out.GetPipeIndex() != 0 || out.GetTerminationReason() != r.TerminationReason {
-			t.Fatalf("unexpected gRPC result %v", &out)
+		if int32(got.GetStatus()) != tt.number || int(got.GetExitOrder()) != tt.order || (tt.status == cancelled && got.GetStatus().String() != "GroupCancelled") {
+			t.Fatalf("unexpected gRPC result %v", &got)
 		}
 	}
 }

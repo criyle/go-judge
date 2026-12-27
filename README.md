@@ -95,7 +95,7 @@ Download `go-judge-shell` from [Release](https://github.com/criyle/go-judge/rele
 
 When `/version` reports `pipeTransferLimit: true`, each `pipeMapping` entry in `/run` can set its own `transferLimit` in bytes. Zero or omission preserves the existing behavior. A positive limit enables a proxy for that direction. The separate `max` setting controls the size of the named recording.
 
-With `"transferLimit": 65536`, exactly 65536 bytes are allowed. Detecting byte 65537 stops forwarding and cancels the group. The writer (`in.index`) receives `Output Limit Exceeded`, `terminationReason="pipeOutputLimit"` and the zero-based mapping index `pipeIndex`. A peer killed by the cancellation can be identified by `terminationReason="groupCancelled"`.
+With `"transferLimit": 65536`, exactly 65536 bytes are allowed. Detecting byte 65537 stops forwarding and cancels the group. The writer (`in.index`) receives `Output Limit Exceeded`. Only pipe overflows use a negative `exitOrder`: `-(i+1)` identifies zero-based mapping `i` (`-1` for the first mapping). A peer killed by this cancellation receives `Group Cancelled`. Other results retain their 1-based completion order or zero if unknown.
 
 ### Return Status
 
@@ -114,6 +114,8 @@ With `"transferLimit": 65536`, exactly 65536 bytes are allowed. Detecting byte 6
 - Non Zero Exit Status: Program exited with non 0 status code within time & memory limits
 - Signalled: Program exited with signal (e.g. `SIGSEGV`)
 - Dangerous Syscall: Program denied by the default seccomp filter
+- Group Cancelled
+  Another command exceeded a pipe transfer limit and caused this process to be terminated.
 - Internal Error:
   - Program is not exist
   - Or, container create not successful (e.g. not privileged docker)

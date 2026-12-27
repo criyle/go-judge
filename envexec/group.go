@@ -123,12 +123,6 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 	err = g.Wait()
 	// An anonymous relay can still have buffered output after its writer exits.
 	transfers.Wait()
-	if cause, ok := context.Cause(ctx).(*pipeOverflow); ok {
-		source := &result[r.Pipes[cause.index].In.Index]
-		source.Status = StatusOutputLimitExceeded
-		source.TerminationReason = "pipeOutputLimit"
-		source.PipeIndex = &cause.index
-	}
 	close(exitEvents)
 	events := make([]exitEvent, 0, len(r.Cmd))
 	for event := range exitEvents {
@@ -143,6 +137,12 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 	})
 	for order, event := range events {
 		result[event.index].ExitOrder = order + 1
+	}
+	if cause, ok := context.Cause(ctx).(*pipeOverflow); ok {
+		source := &result[r.Pipes[cause.index].In.Index]
+		source.Status = StatusOutputLimitExceeded
+		// Preserve positive completion orders and zero (unknown) for all other results.
+		source.ExitOrder = -(cause.index + 1)
 	}
 	return result, err
 }

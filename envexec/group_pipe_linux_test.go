@@ -49,3 +49,28 @@ func TestPipeWriteAfterPeerEOF(t *testing.T) {
 		}
 	}
 }
+
+func TestPipeOverflowExitOrder(t *testing.T) {
+	for i := range 2 {
+		writer := &exitPipeEnv{start: func(fds []uintptr) {
+			if _, err := unix.Write(int(fds[1]), []byte("ab")); err != nil {
+				t.Error(err)
+			}
+		}}
+		wait := func(context.Context, Process) bool { return false }
+		pipes := make([]Pipe, 2)
+		pipes[i] = Pipe{In: PipeIndex{0, 1}, Out: PipeIndex{1, 0}, Proxy: true, TransferLimit: 1}
+		pipes[1-i] = Pipe{In: PipeIndex{1, 1}, Out: PipeIndex{0, 0}}
+		g := Group{
+			Cmd:   []*Cmd{{Environment: writer, Waiter: wait}, {Environment: &exitPipeEnv{}, Waiter: wait}},
+			Pipes: pipes,
+		}
+		res, err := g.Run(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res[0].Status != StatusOutputLimitExceeded || res[0].ExitOrder != -(i+1) || res[1].ExitOrder <= 0 {
+			t.Fatalf("mapping %d: %+v", i, res)
+		}
+	}
+}

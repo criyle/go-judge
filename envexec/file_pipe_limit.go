@@ -65,11 +65,13 @@ func (c *pipeCapture) finish() error {
 	return c.err
 }
 
+const pipeBufferSize = 32 * 1024
+
 func (t *pipeTransfers) forward(index int, p Pipe, src, writer, dst, buffer *os.File, interrupt func()) (result pipeCapture) {
 	var watch pipeWatch
 	watch.start(t, index, src, dst)
 	defer watch.stop()
-	buf := make([]byte, 32*1024)
+	buf := make([]byte, pipeBufferSize)
 	remaining, capture := p.TransferLimit, p.Limit
 	for {
 		// Probe one byte past the boundary. Exactly N bytes followed by EOF

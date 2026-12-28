@@ -2,6 +2,9 @@ package restexecutor
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/criyle/go-judge/filestore"
-	"github.com/gin-gonic/gin"
 )
 
 func TestFilePost(t *testing.T) {
@@ -19,9 +21,9 @@ func TestFilePost(t *testing.T) {
 	tempDir := t.TempDir()
 
 	// Initialize the file store
-	router := gin.Default()
+	router := http.NewServeMux()
 	f := &fileHandle{fs: filestore.NewFileLocalStore(tempDir)}
-	router.POST("/file", f.filePost)
+	router.HandleFunc("POST /file", f.filePost)
 
 	// Create a buffer to simulate multipart form
 	body := &bytes.Buffer{}
@@ -57,13 +59,10 @@ func TestFilePost(t *testing.T) {
 		t.Fatalf("Expected status %d, got %d", http.StatusOK, w.Code)
 	}
 
-	fileID := w.Body.String()
-	// Check if the length of fileID is correct
-	if len(fileID) <= 3 {
-		t.Fatalf("Expected file ID length greater than 3, got %d", len(fileID))
+	var fileID string
+	if err := json.Unmarshal(w.Body.Bytes(), &fileID); err != nil || fileID == "" {
+		t.Fatalf("invalid file ID: %q", w.Body.String())
 	}
-	// Remove quotes from the response
-	fileID = fileID[1 : len(fileID)-1]
 
 	// Check if the file is stored correctly
 	filePath := filepath.Join(tempDir, fileID)
@@ -88,6 +87,111 @@ func TestFilePost(t *testing.T) {
 	}
 }
 
+func uploadRequest(t *testing.T, store filestore.FileStore, contentType string, body io.Reader) *httptest.ResponseRecorder {
+	t.Helper()
+	r := http.NewServeMux()
+	r.HandleFunc("POST /file", (&fileHandle{fs: store}).filePost)
+	req := httptest.NewRequest(http.MethodPost, "/file", body)
+	req.Header.Set("Content-Type", contentType)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+
+type uploadReaderFunc func([]byte) (int, error)
+
+func (f uploadReaderFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestFilePostStreamsFirstFile(t *testing.T) {
+	dir := t.TempDir()
+	store := filestore.NewFileLocalStore(dir)
+	var body bytes.Buffer
+	m := multipart.NewWriter(&body)
+	if err := m.WriteField("file", "not a file"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateFormFile("other", "other.bin"); err != nil {
+		t.Fatal(err)
+	}
+	part, err := m.CreateFormFile("file", "file.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte{0, 1, 2, 255}, 64<<10)
+	if _, err := part.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	split := body.Len()
+	if _, err := m.CreateFormFile("file", "ignored.bin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Check during the request, before the first file's closing boundary arrives.
+	checkProgress := uploadReaderFunc(func([]byte) (int, error) {
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("expected one in-progress upload, got %v, %v", entries, err)
+		}
+		if info, err := entries[0].Info(); err != nil || info.Size() == 0 {
+			t.Fatalf("no data written before the end of the upload: %v", err)
+		}
+		return 0, io.EOF
+	})
+	b := body.Bytes()
+	reader := io.MultiReader(bytes.NewReader(b[:split]), checkProgress, bytes.NewReader(b[split:]))
+	w := uploadRequest(t, store, m.FormDataContentType(), reader)
+	var id string
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &id) != nil {
+		t.Fatalf("unexpected response: %d %s", w.Code, w.Body)
+	}
+	if files := store.List(); len(files) != 1 || files[id] != "file.bin" {
+		t.Fatalf("unexpected files: %v", files)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, id))
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("unexpected upload: %d bytes, %v", len(got), err)
+	}
+}
+
+type failingAddStore struct{ filestore.FileStore }
+
+func (failingAddStore) Add(string, string) (string, error) {
+	return "", errors.New("store error")
+}
+
+func TestFilePostFormHandling(t *testing.T) {
+	const header = "--boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.txt\"\r\n\r\n"
+	const end = "\r\n--boundary--\r\n"
+	const field = "--boundary\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nvalue\r\n"
+	for _, tc := range []struct {
+		name, body string
+		want       int
+	}{
+		{"empty file", header + end, 200},
+		{"missing file", field + "--boundary--\r\n", 400},
+		{"truncated file", header + "partial", 400},
+		{"invalid trailing part", header + "data\r\n--boundary\r\ninvalid header\r\n\r\n" + end, 400},
+		{"too many parts", strings.Repeat(field, 1000) + header + end, 400},
+		{"store error", header + "data" + end, 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := filestore.NewFileLocalStore(t.TempDir())
+			if tc.want == 500 {
+				store = failingAddStore{store}
+			}
+			w := uploadRequest(t, store, "multipart/form-data; boundary=boundary", strings.NewReader(tc.body))
+			if w.Code != tc.want {
+				t.Fatalf("status = %d, want %d", w.Code, tc.want)
+			}
+			if tc.want != 200 && len(store.List()) != 0 {
+				t.Fatal("incomplete upload left in store")
+			}
+		})
+	}
+}
+
 // CreateFileWithContent creates a file with the specified content in the given directory
 func CreateFileWithContent(filePath, content string) error {
 	// Create a file with the specified content
@@ -100,9 +204,9 @@ func TestFileGet(t *testing.T) {
 	tempDir := t.TempDir()
 
 	// Initialize the file store
-	router := gin.Default()
+	router := http.NewServeMux()
 	f := &fileHandle{fs: filestore.NewFileLocalStore(tempDir)}
-	router.GET("/file", f.fileGet)
+	router.HandleFunc("GET /file", f.fileGet)
 
 	type FileToCreate struct {
 		Name    string
@@ -153,9 +257,9 @@ func TestFileIDGet(t *testing.T) {
 	tempDir := t.TempDir()
 
 	// Initialize the file store
-	router := gin.Default()
+	router := http.NewServeMux()
 	f := &fileHandle{fs: filestore.NewFileLocalStore(tempDir)}
-	router.GET("/file/:fid", f.fileIDGet)
+	router.HandleFunc("GET /file/{fid}", f.fileIDGet)
 
 	// Create a test file
 	testFileName := "test.py"
@@ -183,11 +287,7 @@ func TestFileIDGet(t *testing.T) {
 		t.Fatalf("Expected status %d, got %d", http.StatusOK, w.Code)
 	}
 
-	bodyBytes, err := os.ReadFile(filepath.Join(tempDir, fileID))
-	if err != nil {
-		t.Fatalf("Failed to read response body: %v", err)
-	}
-	bodyString := string(bodyBytes)
+	bodyString := w.Body.String()
 
 	expectedContent := "print(58 - 7 * 3)"
 	if bodyString != expectedContent {
@@ -201,9 +301,9 @@ func TestFileIDDelete(t *testing.T) {
 	tempDir := t.TempDir()
 
 	// Initialize the file store
-	router := gin.Default()
+	router := http.NewServeMux()
 	f := &fileHandle{fs: filestore.NewFileLocalStore(tempDir)}
-	router.DELETE("/file/:fid", f.fileIDDelete)
+	router.HandleFunc("DELETE /file/{fid}", f.fileIDDelete)
 
 	// Create a test file
 	testFileName := "test.py"

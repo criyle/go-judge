@@ -2,8 +2,8 @@ package wsexecutor
 
 import (
 	"context"
-	"fmt"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -13,7 +13,6 @@ import (
 	"github.com/criyle/go-judge/cmd/go-judge/model"
 	"github.com/criyle/go-judge/cmd/go-judge/stream"
 	"github.com/criyle/go-judge/worker"
-	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"go.uber.org/zap"
 )
@@ -22,7 +21,7 @@ var _ Register = &wsHandle{}
 
 // Register registers web socket handle /ws
 type Register interface {
-	Register(*gin.Engine)
+	Register(*http.ServeMux)
 }
 
 // New creates new websocket handle
@@ -57,16 +56,15 @@ type wsRequest struct {
 	CancelRequestID string `json:"cancelRequestId"`
 }
 
-func (h *wsHandle) Register(r *gin.Engine) {
-	r.GET("/ws", h.handleWS)
-	r.GET("/stream", h.handleStream)
+func (h *wsHandle) Register(r *http.ServeMux) {
+	r.HandleFunc("GET /ws", h.handleWS)
+	r.HandleFunc("GET /stream", h.handleStream)
 }
 
-func (h *wsHandle) handleWS(c *gin.Context) {
-	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+func (h *wsHandle) handleWS(w http.ResponseWriter, req *http.Request) {
+	conn, err := upgrader.Upgrade(w, req, nil)
 	if err != nil {
-		c.Error(err)
-		c.AbortWithStatusJSON(http.StatusBadRequest, err.Error())
+		h.logger.Debug("websocket upgrade", zap.Error(err))
 		return
 	}
 	resultCh := make(chan model.Response, 128)
@@ -191,11 +189,10 @@ func (h *wsHandle) handleWS(c *gin.Context) {
 	}()
 }
 
-func (h *wsHandle) handleStream(c *gin.Context) {
-	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+func (h *wsHandle) handleStream(w http.ResponseWriter, req *http.Request) {
+	conn, err := upgrader.Upgrade(w, req, nil)
 	if err != nil {
-		c.Error(err)
-		c.AbortWithStatusJSON(http.StatusBadRequest, err.Error())
+		h.logger.Debug("websocket upgrade", zap.Error(err))
 		return
 	}
 	conn.SetReadDeadline(time.Now().Add(pongWait))
@@ -206,12 +203,11 @@ func (h *wsHandle) handleStream(c *gin.Context) {
 	ctx, cancel := context.WithCancel(context.TODO())
 	defer cancel()
 
-	w := &streamWrapper{ctx: ctx, conn: conn, sendCh: make(chan stream.Response)}
-	go w.sendLoop()
-	if err := stream.Start(ctx, w, h.worker, h.srcPrefix, h.logger); err != nil {
+	wrapper := &streamWrapper{ctx: ctx, conn: conn, sendCh: make(chan stream.Response)}
+	go wrapper.sendLoop()
+	if err := stream.Start(ctx, wrapper, h.worker, h.srcPrefix, h.logger); err != nil {
 		if !isExpectedWSClose(err) {
 			h.logger.Debug("stream start", zap.Error(err))
-			c.Error(err)
 		}
 	}
 }

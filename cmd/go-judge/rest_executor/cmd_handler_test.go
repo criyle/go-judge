@@ -17,7 +17,6 @@ import (
 	"github.com/criyle/go-judge/cmd/go-judge/model"
 	"github.com/criyle/go-judge/envexec"
 	"github.com/criyle/go-judge/worker"
-	"github.com/gin-gonic/gin"
 	"go.uber.org/zap/zaptest"
 )
 
@@ -41,7 +40,7 @@ func (m *mockWorker) Submit(_ context.Context, req *worker.Request) (<-chan work
 }
 
 func TestHandleRunMissingFileReturnsNotFound(t *testing.T) {
-	router := gin.New()
+	router := http.NewServeMux()
 	cmdHandle := NewCmdHandle(&mockWorker{}, nil, zaptest.NewLogger(t))
 	cmdHandle.Register(router)
 
@@ -64,7 +63,7 @@ func TestHandleRunMissingFileReturnsNotFound(t *testing.T) {
 }
 
 func TestHandleRunOtherWorkerErrorReturnsInternalServerError(t *testing.T) {
-	router := gin.New()
+	router := http.NewServeMux()
 	cmdHandle := NewCmdHandle(&mockWorker{Error: fmt.Errorf("container unavailable")}, nil, zaptest.NewLogger(t))
 	cmdHandle.Register(router)
 
@@ -124,8 +123,8 @@ func assertWorkerResultEqualsModelResult(a worker.Result, b model.Result) error 
 
 // TestHandleRun tests the handleRun method of the cmdHandle
 func TestHandleRun(t *testing.T) {
-	// Create a new Gin router
-	router := gin.Default()
+	// Create a new HTTP router
+	router := http.NewServeMux()
 	// Create a mock worker
 	mockWorker := &mockWorker{
 		Result: worker.Result{

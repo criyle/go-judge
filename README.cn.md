@@ -65,16 +65,18 @@ docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge cr
 
 ### 配置
 
+配置优先级从高到低为命令行参数、非空的 `ES_*` 环境变量、默认值。例如，`-http-addr` 会覆盖 `ES_HTTP_ADDR`。运行 `go-judge --help` 可查看全部参数和环境变量名。
+
+当 go-judge 以 PID 1 运行时，HTTP、gRPC 和监控的默认监听地址分别为 `:5050`、`:5051` 和 `:5052`，并默认启用 `-release`。gRPC 和监控仍需显式开启。
+
 服务相关:
 
-- 默认监听地址是 `localhost:5050`，使用 `-http-addr` 指定
-- 默认 gRPC 接口处于关闭状态，使用 `-enable-grpc` 开启
-  - 默认 gRPC 监听地址是 `localhost:5051` ，使用 `-grpc-addr` 指定
-- 默认日志等级是 info ，使用 `-silent` 关闭 或 使用 `-release` 开启 release 级别日志(在 docker 中会自动开启)
-- 默认没有开启鉴权，使用 `-auth-token` 指定令牌鉴权
-- 默认没有开启 go 语言调试接口（`localhost:5052/debug`），使用 `-enable-debug` 开启，同时将日志层级设为 Debug
-- 默认没有开启 prometheus 监控接口，使用 `-enable-metrics` 开启 `localhost:5052/metrics`
-- 在启用 go 语言调试接口或者 prometheus 监控接口的情况下，默认监控接口为 `localhost:5052`，使用 `-monitor-addr` 指定
+- 使用 `-http-addr`、`-grpc-addr` 和 `-monitor-addr` 指定监听地址。进程 PID 不为 1 时，默认值分别为 `localhost:5050`、`localhost:5051` 和 `localhost:5052`。
+- 使用 `-enable-grpc` 开启 gRPC 服务。`-grpc-msg-size` 指定 gRPC 消息大小限制（默认 64 MiB）。
+- 使用 `-auth-token` 为 REST 和 gRPC 开启令牌鉴权。默认不启用鉴权。
+- 使用 `-silent` 关闭日志，或使用 `-release` 启用生产环境日志格式。
+- 使用 `-enable-debug` 开启 `/debug/pprof/`，使用 `-enable-metrics` 开启 Prometheus 的 `/metrics`。任意一项开启时，服务才会监听监控地址。`-enable-debug` 也会在非生产模式下启用调试日志。
+- 使用 `-version` 打印版本并退出。
 
 沙箱相关:
 
@@ -83,7 +85,7 @@ docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge cr
 - 使用 `-file-timeout` 指定文件存储文件最大时间。超出时间的文件将会删除。（例如指定 `30m` 时，缓存文件将在创建后 30 分钟删除）
 - 默认文件存储在共享内存文件系统中（`/dev/shm/`），可以使用 `-dir` 指定另外的本地目录为文件存储
 - 默认最大输出限制为 `256MiB`，使用 `-output-limit` 指定 POSIX rlimit 的输出限制
-- 默认最大 `copyOut` 文件大小为 `64MiB` ，使用 `-copy-out-limit` 指定
+- 默认最大 `copyOut` 文件大小为 `256MiB` ，使用 `-copy-out-limit` 指定
 
 可以[在此查看更多配置文档](https://docs.goj.ac/cn/configuration)。
 

@@ -65,16 +65,18 @@ When go-judge applies a memory cgroup limit, it also disables swap for that cgro
 
 ### Configurations
 
+Command-line flags override non-empty `ES_*` environment variables, which override defaults. For example, `-http-addr` overrides `ES_HTTP_ADDR`. Run `go-judge --help` to list all flags and environment variable names.
+
+When go-judge runs as PID 1, the HTTP, gRPC and monitoring addresses default to `:5050`, `:5051` and `:5052`, and `-release` defaults to true. The gRPC and monitoring endpoints still require explicit activation.
+
 Server:
 
-- The default binding address for the go judge is `localhost:5050`. Can be specified with `-http-addr` flag.
-- By default gRPC endpoint is disabled, to enable gRPC endpoint, add `-enable-grpc` flag.
-  - The default binding address for the gRPC go judge is `localhost:5051`. Can be specified with `-grpc-addr` flag.
-- The default log level is info, use `-silent` to disable logs or use `-release` to enable release logger (auto turn on if in docker).
-- `-auth-token` to add token-based authentication to REST / gRPC
-- By default, the GO debug endpoints (`localhost:5052/debug`) are disabled, to enable, specifies `-enable-debug`, and it also enables debug log
-- By default, the prometheus metrics endpoints (`localhost:5052/metrics`) are disabled, to enable, specifies `-enable-metrics`
-- Monitoring HTTP endpoint is enabled if metrics / debug is enabled, the default addr is `localhost:5052` and can be specified by `-monitor-addr`
+- Set the HTTP, gRPC and monitoring addresses with `-http-addr`, `-grpc-addr` and `-monitor-addr`. When the process ID is not 1, these default to `localhost:5050`, `localhost:5051` and `localhost:5052`.
+- `-enable-grpc` enables the gRPC server. `-grpc-msg-size` sets the gRPC message size limit (default 64 MiB).
+- `-auth-token` enables bearer authentication for REST and gRPC. Authentication is disabled by default.
+- `-silent` disables logging. `-release` enables production logging.
+- `-enable-debug` exposes `/debug/pprof/` and `-enable-metrics` exposes Prometheus metrics at `/metrics`. The monitoring server starts when either flag is enabled. Outside release mode, `-enable-debug` also enables debug logging.
+- `-version` prints the version and exits.
 
 Sandbox:
 
@@ -83,7 +85,7 @@ Sandbox:
 - `-file-timeout` specifies maximum TTL for file created in file store （e.g. `30m`)
 - The default file store is in memory(`/dev/shm/`), local cache can be specified with `-dir` flag.
 - `-output-limit` specifies size limit of POSIX rlimit of output (default 256MiB)
-- `-copy-out-limit` specifies the default file copy out max (default 64MiB)
+- `-copy-out-limit` specifies the default file copy out max (default 256MiB)
 
 You can find [more available configuration here](https://docs.goj.ac/configuration).
 

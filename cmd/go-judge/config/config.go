@@ -53,10 +53,6 @@ type Config struct {
 	Release bool `flagUsage:"release level of logs"`
 	Silent  bool `flagUsage:"do not print logs"`
 
-	// fix for high memory usage
-	ForceGCTarget   *envexec.Size `flagUsage:"specifies force GC trigger heap size" default:"20m"`
-	ForceGCInterval time.Duration `flagUsage:"specifies force GC trigger interval" default:"5s"`
-
 	// show version and exit
 	Version bool `flagUsage:"show version and exit"`
 }

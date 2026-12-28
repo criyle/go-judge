@@ -14,7 +14,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -107,9 +106,6 @@ func main() {
 			stops = append(stops, stop)
 		}
 	}
-
-	// background force GC worker
-	newForceGCWorker(conf)
 
 	// Graceful shutdown...
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
@@ -570,24 +566,6 @@ func newWorker(conf *config.Config, envPool worker.EnvironmentPool, fs filestore
 		w = newMetricsWorker(w)
 	}
 	return w
-}
-
-func newForceGCWorker(conf *config.Config) {
-	go func() {
-		ticker := time.NewTicker(conf.ForceGCInterval)
-		for {
-			var mem runtime.MemStats
-			runtime.ReadMemStats(&mem)
-			if mem.HeapInuse > uint64(*conf.ForceGCTarget) {
-				logger.Info("Force GC as heap_in_use > target",
-					zap.Stringer("heap_in_use", envexec.Size(mem.HeapInuse)),
-					zap.Stringer("target", *conf.ForceGCTarget))
-				runtime.GC()
-				debug.FreeOSMemory()
-			}
-			<-ticker.C
-		}
-	}()
 }
 
 func generateHandleVersion(_ *config.Config, _ map[string]any) func(*gin.Context) {

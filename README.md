@@ -154,11 +154,6 @@ When running with kernel >= 5.7, the `go-judge` will try faster `clone3(CLONE_IN
 
 #### Memory Usage
 
-The controller usually consumes `20M` memory and each container usually consumes `20M` + size of tmpfs `2 * 128M`. For each request, it consumes as much as user program limit + extra limit (`16k`) + total copy out max. Notice that the cached file stores in the shared memory (`/dev/shm`) of the host, so please ensure enough size allocated.
+`go-judge` relies on the Go runtime to collect garbage and return unused memory to the operating system. After a burst of requests, the process's resident memory (RSS) may take several minutes to drop.
 
-For example, when concurrency = 4, the container itself can consume as much as `60 + (20+32) * 4M = 268M` + 4 * total copy out + total max memory of requests.
-
-Due to limitation of GO runtime, the memory will not return to OS automatically, which could lead to OOM killer. A background worker was introduced to checks heap usage and invokes GC when necessary.
-
-- `-force-gc-target` default `20m`, the minimal size to trigger GC
-- `-force-gc-interval` default `5s`, the interval to check memory usage
+To set a soft limit on memory managed by the Go runtime in the controller, use the [`GOMEMLIMIT`](https://go.dev/doc/gc-guide#Memory_limit) environment variable. RSS can exceed this limit. Size the controller's budget for the expected concurrency and input and output sizes. Allow additional memory for sandbox processes, memory-mapped files, and temporary filesystems, including the default Linux file cache in `/dev/shm`.

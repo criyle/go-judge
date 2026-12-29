@@ -64,6 +64,7 @@ type OutputResponse struct {
 }
 
 var (
+	errInvalidRequest  = errors.New("invalid request")
 	errFirstMustBeExec = errors.New("the first stream request must be exec request")
 )
 
@@ -296,7 +297,7 @@ func streamInput(ctx context.Context, inputs <-chan *Request, si []*fileStreamIn
 			}
 
 		default:
-			return fmt.Errorf("invalid request")
+			return errInvalidRequest
 		}
 	}
 }

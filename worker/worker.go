@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -13,6 +14,15 @@ import (
 )
 
 const maxWaiting = 512
+
+var (
+	// ErrNotStarted indicates that Submit was called before Start.
+	ErrNotStarted = errors.New("worker is not started")
+	// ErrShuttingDown indicates that the worker has begun shutting down.
+	ErrShuttingDown = errors.New("worker is shutting down")
+	// ErrQueueFull indicates that the batch queue cannot accept another request.
+	ErrQueueFull = errors.New("worker queue is full")
+)
 
 // EnvironmentPool defines pools for environment to be used to execute commands
 type EnvironmentPool interface {
@@ -151,18 +161,18 @@ func (w *worker) enqueue(job workRequest) error {
 	w.stateMu.RLock()
 	defer w.stateMu.RUnlock()
 	if w.workCh == nil {
-		return fmt.Errorf("worker is not started")
+		return ErrNotStarted
 	}
 	select {
 	case <-w.done:
-		return fmt.Errorf("worker is shutting down")
+		return ErrShuttingDown
 	default:
 	}
 	select {
 	case w.workCh <- job:
 		return nil
 	default:
-		return fmt.Errorf("worker queue is full")
+		return ErrQueueFull
 	}
 }
 
@@ -175,7 +185,7 @@ func (w *worker) Execute(ctx context.Context, req *Request) <-chan Response {
 	defer w.stateMu.RUnlock()
 	select {
 	case <-w.done:
-		ch <- Response{RequestID: req.RequestID, Error: fmt.Errorf("worker is shutting down")}
+		ch <- Response{RequestID: req.RequestID, Error: ErrShuttingDown}
 		return ch
 	default:
 	}
@@ -217,7 +227,7 @@ func (w *worker) loop(cpuset string) {
 		close(req.started)
 		select {
 		case <-w.done:
-			req.resultCh <- Response{RequestID: req.RequestID, Error: fmt.Errorf("worker is shutting down")}
+			req.resultCh <- Response{RequestID: req.RequestID, Error: ErrShuttingDown}
 		case <-req.Context.Done():
 			req.resultCh <- Response{RequestID: req.RequestID, Error: req.Context.Err()}
 		default:

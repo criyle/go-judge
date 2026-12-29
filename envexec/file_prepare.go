@@ -1,6 +1,7 @@
 package envexec
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,7 +9,10 @@ import (
 	"github.com/creack/pty"
 )
 
-var closedChan chan struct{}
+var (
+	closedChan           chan struct{}
+	errMultipleTTYInputs = errors.New("tty: multiple input not allowed")
+)
 
 func init() {
 	closedChan = make(chan struct{})
@@ -55,7 +59,7 @@ func prepareCmdFdTTY(c *Cmd, count int, newStoreFile NewStoreFile) (f []*os.File
 
 		case *fileStreamIn:
 			if hasInput {
-				return nil, nil, fmt.Errorf("tty: multiple input not allowed")
+				return nil, nil, errMultipleTTYInputs
 			}
 			hasInput = true
 
@@ -73,7 +77,7 @@ func prepareCmdFdTTY(c *Cmd, count int, newStoreFile NewStoreFile) (f []*os.File
 
 		case *FileReader:
 			if hasInput {
-				return nil, nil, fmt.Errorf("tty: multiple input not allowed")
+				return nil, nil, errMultipleTTYInputs
 			}
 			hasInput = true
 

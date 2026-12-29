@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -352,7 +353,7 @@ func convertCmdFile(f *CmdFile, srcPrefix []string) (worker.CmdFile, error) {
 // transports can distinguish them from malformed or unauthorized requests.
 func ValidateSourcePath(path string, prefixes []string) error {
 	if path == "" {
-		return fmt.Errorf("source path is empty")
+		return errors.New("source path is empty")
 	}
 	if len(prefixes) != 0 {
 		ok, err := CheckPathPrefixes(path, prefixes)

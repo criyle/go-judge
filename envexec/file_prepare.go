@@ -424,13 +424,10 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 		}
 	}
 	var pc *pipeCollector
-	switch {
-	case p.TransferLimit > 0:
-		pc = t.startRelay(index, p, relayFiles{src: out1, writer: in1, dst: in2, buffer: buffer})
-	case p.DisableZeroCopy:
-		pc = pipeProxy(p, out1, in2, buffer)
-	default:
-		pc = pipeProxyZeroCopy(p, out1, in2, buffer)
+	if p.TransferLimit > 0 || p.DisableZeroCopy {
+		pc = t.pipeProxy(index, p, out1, in2, buffer)
+	} else {
+		pc = t.pipeProxyZeroCopy(p, out1, in2, buffer)
 	}
 	return out2, in1, pc, nil
 }
@@ -447,48 +444,4 @@ func (t *pipeTransfers) pipe2() (out1 *os.File, in1 *os.File, out2 *os.File, in2
 		return
 	}
 	return
-}
-
-func pipeProxy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {
-	copyAndClose := func() {
-		io.Copy(in2, out1)
-		in2.Close()
-		io.Copy(io.Discard, out1)
-		out1.Close()
-	}
-
-	// if no name, simply copy data
-	if p.Name == "" {
-		go runWithCPUAffinity(p.CPUSet, copyAndClose)
-		return nil
-	}
-
-	done := make(chan struct{})
-	limit := p.Limit
-
-	// out1 -> in2
-	go func() {
-		runWithCPUAffinity(p.CPUSet, func() {
-			// copy with limit
-			lr := io.LimitReader(out1, int64(limit))
-			r := io.TeeReader(lr, buffer)
-
-			n, _ := io.Copy(in2, r)
-			if n < int64(limit) {
-				io.Copy(buffer, lr)
-			}
-			close(done)
-
-			// copy without limit
-			copyAndClose()
-		})
-	}()
-
-	return &pipeCollector{
-		done:    done,
-		buffer:  buffer,
-		limit:   p.Limit,
-		name:    p.Name,
-		storage: true,
-	}
 }

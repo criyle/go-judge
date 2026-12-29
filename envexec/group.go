@@ -43,7 +43,7 @@ type Pipe struct {
 	// copy data after limit exceeded
 	Limit Size
 
-	// TransferLimit caps bytes sent by In, independently of the captured copy.
+	// TransferLimit caps bytes read by the proxy from In, independently of the captured copy.
 	// A nonzero limit enables a counting proxy even when Proxy is false.
 	TransferLimit Size
 
@@ -52,18 +52,6 @@ type Pipe struct {
 
 	// Disable no copy on Linux
 	DisableZeroCopy bool
-}
-
-type cmdExit struct {
-	report  func(int64)
-	readers []func()
-	outputs []int
-}
-
-func (e *cmdExit) closeInputs() {
-	for _, stop := range e.readers {
-		stop()
-	}
 }
 
 // Run starts the cmd and returns exec results
@@ -96,14 +84,9 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 	exitEvents := make(chan exitEvent, len(r.Cmd))
 	for i, c := range r.Cmd {
 		g.Go(func() error {
-			exit := &cmdExit{report: func(at int64) {
+			r, err := runSingle(ctx, c, fds[i], pipeToCollect[i], r.NewStoreFile, func(at int64) {
 				exitEvents <- exitEvent{index: i, at: at}
-			}}
-			if transfers.inputs != nil {
-				exit.readers = transfers.inputs[i]
-				exit.keepPipeWriters(i, r.Pipes)
-			}
-			r, err := runSingle(ctx, c, fds[i], pipeToCollect[i], r.NewStoreFile, exit)
+			})
 			result[i] = r
 			if err != nil {
 				result[i].Status = StatusInternalError
@@ -144,7 +127,6 @@ type pipeTransfers struct {
 	sync.WaitGroup
 	cancel     context.CancelCauseFunc
 	collectors []pipeCollector
-	inputs     map[int][]func()
 }
 
 type pipeOverflow struct{ index int }

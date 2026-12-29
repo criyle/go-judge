@@ -185,12 +185,10 @@ func collectPipe(
 		}
 	}()
 	<-p.done
-	if p.finish != nil {
-		if err := p.finish(); err != nil {
-			errType = ErrCopyOutCopyContent
-			closePipes([]pipeCollector{p})
-			return fmt.Errorf("collect: failed to copy content for %q: %w", p.name, err)
-		}
+	if p.captureErr != nil && *p.captureErr != nil {
+		errType = ErrCopyOutCopyContent
+		closePipes([]pipeCollector{p})
+		return fmt.Errorf("collect: failed to copy content for %q: %w", p.name, *p.captureErr)
 	}
 	if p.storage {
 		put(p.buffer, p.name)

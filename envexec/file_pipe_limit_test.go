@@ -219,3 +219,32 @@ func TestPipeCancellationReason(t *testing.T) {
 		})
 	}
 }
+
+// A positive limit implies a draining proxy, even without an explicit proxy flag.
+func TestLimitedProxyAfterReaderExit(t *testing.T) {
+	for _, proxy := range []bool{false, true} {
+		for _, data := range []string{"ab", "abc"} {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			tr := pipeTransfers{cancel: cancel}
+			p := Pipe{Proxy: proxy, TransferLimit: 2, Name: "trace", Limit: 3}
+			r, w, pc, err := tr.connect(0, p, func() (*os.File, error) { return os.CreateTemp(t.TempDir(), "trace") })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pc.buffer.Close()
+			r.Close()
+			if _, err := w.Write([]byte(data)); err != nil {
+				t.Fatal(err)
+			}
+			w.Close()
+			tr.Wait()
+			if IsPipeOverflow(ctx) != (len(data) > 2) {
+				t.Fatalf("proxy=%v data=%q: %v", proxy, data, context.Cause(ctx))
+			}
+			if got, err := os.ReadFile(pc.buffer.Name()); err != nil || string(got) != "ab" {
+				t.Fatalf("capture=%q: %v", got, err)
+			}
+		}
+	}
+}

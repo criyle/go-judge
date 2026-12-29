@@ -32,7 +32,7 @@ func TestPipeWriteAfterPeerEOF(t *testing.T) {
 				return
 			}
 			_, err := unix.Write(int(fds[1]), []byte("x"))
-			if (proxy && err != nil) || (!proxy && err != unix.EPIPE) {
+			if err != nil {
 				t.Errorf("proxy=%v: write returned %v", proxy, err)
 			}
 		}}

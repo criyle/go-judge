@@ -4,19 +4,13 @@ package envexec
 
 import "os"
 
-func (*cmdExit) keepPipeWriters(int, []Pipe) {}
+func armPipeCheck(*os.File) {}
 
-func (*pipeCapture) disconnect(_, _, _ *os.File, _ Size) Size { return 0 }
-
-type pipeWatch struct{}
-
-func (*pipeWatch) start(*pipeTransfers, int, *os.File, *os.File) {}
-func (*pipeWatch) stop()                                         {}
-func (*pipeWatch) write(dst *os.File, b []byte, _ Size) error {
-	_, err := dst.Write(b)
-	return err
+func writeLimited(dst, _ *os.File, data []byte, _ Size) bool {
+	_, err := dst.Write(data)
+	return err == nil
 }
 
-func pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {
-	return pipeProxy(p, out1, in2, buffer)
+func (t *pipeTransfers) pipeProxyZeroCopy(p Pipe, src, dst, buffer *os.File) *pipeCollector {
+	return t.pipeProxy(0, p, src, dst, buffer)
 }

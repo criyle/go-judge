@@ -1,11 +1,9 @@
 package envexec
 
 import (
-	"io"
+	"errors"
 	"os"
-	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -30,120 +28,48 @@ func getDevNull() *os.File {
 	return devNull
 }
 
-func (e *cmdExit) keepPipeWriters(index int, pipes []Pipe) {
-	for _, p := range pipes {
-		// Keep the writer available for final accounting until
-		// the sender exits, even with a one-way mapping.
-		if p.In.Index == index && (len(e.readers) != 0 || (p.TransferLimit > 0 && !p.Proxy)) {
-			e.outputs = append(e.outputs, p.In.Fd)
-		}
-	}
-}
-
-// Fd would switch a pollable pipe into blocking mode, making it impossible
-// to interrupt a read promptly when the downstream process exits.
-func queuedBytes(src *os.File) Size {
+// pipeQueuedBytes holds the original descriptor without switching it to blocking mode.
+func pipeQueuedBytes(src *os.File) (Size, error) {
 	raw, err := src.SyscallConn()
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	var n int
-	raw.Control(func(fd uintptr) {
-		n, _ = unix.IoctlGetInt(int(fd), unix.TIOCINQ)
-	})
-	return Size(n)
+	var queryErr error
+	if err := raw.Control(func(fd uintptr) {
+		n, queryErr = unix.IoctlGetInt(int(fd), unix.TIOCINQ)
+	}); err != nil {
+		return 0, err
+	}
+	return Size(n), queryErr
 }
 
-// Close the only reader before counting: reading to save a trace would
-// release a blocked writer. Linux keeps the queued data on the write end.
-func (c *pipeCapture) disconnect(src, writer, buffer *os.File, limit Size) Size {
-	if raw, err := writer.SyscallConn(); err == nil {
-		var queued Size
-		if err := raw.Control(func(fd uintptr) {
-			src.Close()
-			n, _ := unix.IoctlGetInt(int(fd), unix.TIOCINQ)
-			queued = Size(n)
-			if size := min(queued, limit); buffer != nil && size > 0 {
-				c.keepTail(fd, buffer, int64(size))
-			}
-		}); err == nil {
-			return queued
+// Reuse the deadline across successful writes. Only a timeout needs to
+// rearm it, so fast exchanges don't touch a timer on every message.
+func armPipeCheck(dst *os.File) {
+	const interval = 50 * time.Millisecond
+	// Non-pollable descriptors fall back to counting on read.
+	_ = dst.SetWriteDeadline(time.Now().Add(interval))
+}
+
+// A timeout just prompts a check. Retry the unwritten suffix unless the
+// queue proves overflow. In that case drain it through the normal counting
+// loop so the transcript still includes the allowed prefix.
+func writeLimited(dst, src *os.File, data []byte, remaining Size) bool {
+	for {
+		n, err := dst.Write(data)
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			return err == nil
 		}
-	}
-
-	// The sender exited first. Its queue is stable and can be drained now.
-	queued := queuedBytes(src)
-	if n := min(queued, limit); buffer != nil && n > 0 {
-		src.SetReadDeadline(time.Time{})
-		_, c.err = io.CopyN(buffer, src, int64(n))
-	}
-	return queued
-}
-
-// Keep the pipe alive without a reader until the sender has exited. Only
-// then can the collector reopen it for reading without suppressing EPIPE.
-func (c *pipeCapture) keepTail(fd uintptr, buffer *os.File, n int64) {
-	dup, err := unix.FcntlInt(fd, unix.F_DUPFD_CLOEXEC, 0)
-	if err != nil {
-		c.err = err
-		return
-	}
-	w := os.NewFile(uintptr(dup), "pipe tail")
-	c.tail = func() error {
-		defer w.Close()
-		r, err := os.OpenFile("/proc/self/fd/"+strconv.Itoa(dup), os.O_RDONLY|unix.O_NONBLOCK, 0)
-		if err != nil {
-			return err
+		data = data[n:]
+		if queued, err := pipeQueuedBytes(src); err == nil && queued > remaining {
+			return false
 		}
-		defer r.Close()
-		_, err = io.CopyN(buffer, r, n)
-		return err
+		armPipeCheck(dst)
 	}
 }
 
-// Check the upstream queue only when a downstream write stalls. This is
-// a sampling interval, never a deadline for the reader to respond.
-const pipeCheckInterval = 50 * time.Millisecond
-
-type pipeWatch struct {
-	pending atomic.Uint64 // remaining budget + 1 during a write, zero otherwise
-	done    chan struct{}
-}
-
-func (w *pipeWatch) start(t *pipeTransfers, index int, src, dst *os.File) {
-	w.done = make(chan struct{})
-	t.Go(func() {
-		tick := time.NewTicker(pipeCheckInterval)
-		defer tick.Stop()
-		var last uint64
-		for {
-			select {
-			case <-w.done:
-				return
-			case <-tick.C:
-				n := w.pending.Load()
-				// A successful write strictly decreases the remaining budget.
-				if n != 0 && n == last && queuedBytes(src) >= Size(n) && w.pending.Load() == n {
-					t.cancel(&pipeOverflow{index: index})
-					dst.Close()
-					return
-				}
-				last = n
-			}
-		}
-	})
-}
-
-func (w *pipeWatch) stop() { close(w.done) }
-
-func (w *pipeWatch) write(dst *os.File, b []byte, left Size) error {
-	w.pending.Store(uint64(left) + 1)
-	_, err := dst.Write(b)
-	w.pending.Store(0)
-	return err
-}
-
-func pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {
+func (*pipeTransfers) pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {
 	if p.Name == "" {
 		go runWithCPUAffinity(p.CPUSet, func() {
 			defer in2.Close()

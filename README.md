@@ -12,11 +12,13 @@ Fast, Simple, Secure
 
 Download compiled executable `go-judge` for your platform from [Release](https://github.com/criyle/go-judge/releases) and run.
 
-Or, by docker
+You can also run go-judge with Docker.
 
 ```bash
-docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge criyle/go-judge
+docker run -it --rm --privileged --shm-size=256m -p 127.0.0.1:5050:5050 --name=go-judge criyle/go-judge
 ```
+
+This example publishes the port on the host loopback address. The `--privileged` flag enables nested sandboxes and grants broad host privileges. For remote access, restrict client addresses, enable `-auth-token` and use an encrypted connection.
 
 ### REST API
 
@@ -65,25 +67,27 @@ When go-judge applies a memory cgroup limit, it also disables swap for that cgro
 
 ### Configurations
 
+Command-line flags override non-empty `ES_*` environment variables, which override defaults. For example, `-http-addr` overrides `ES_HTTP_ADDR`. Run `go-judge --help` to list all flags and environment variable names.
+
+When go-judge runs as PID 1, the HTTP, gRPC and monitoring addresses default to `:5050`, `:5051` and `:5052`, and `-release` defaults to true. The gRPC and monitoring endpoints still require explicit activation.
+
 Server:
 
-- The default binding address for the go judge is `localhost:5050`. Can be specified with `-http-addr` flag.
-- By default gRPC endpoint is disabled, to enable gRPC endpoint, add `-enable-grpc` flag.
-  - The default binding address for the gRPC go judge is `localhost:5051`. Can be specified with `-grpc-addr` flag.
-- The default log level is info, use `-silent` to disable logs or use `-release` to enable release logger (auto turn on if in docker).
-- `-auth-token` to add token-based authentication to REST / gRPC
-- By default, the GO debug endpoints (`localhost:5052/debug`) are disabled, to enable, specifies `-enable-debug`, and it also enables debug log
-- By default, the prometheus metrics endpoints (`localhost:5052/metrics`) are disabled, to enable, specifies `-enable-metrics`
-- Monitoring HTTP endpoint is enabled if metrics / debug is enabled, the default addr is `localhost:5052` and can be specified by `-monitor-addr`
+- Set the HTTP, gRPC and monitoring addresses with `-http-addr`, `-grpc-addr` and `-monitor-addr`. When the process ID is not 1, these default to `localhost:5050`, `localhost:5051` and `localhost:5052`.
+- `-enable-grpc` enables the gRPC server. `-grpc-msg-size` sets the gRPC message size limit (default 64 MiB).
+- `-auth-token` enables bearer authentication for REST and gRPC. Authentication is disabled by default.
+- `-silent` disables logging. `-release` enables production logging.
+- `-enable-debug` exposes `/debug/pprof/` and `-enable-metrics` exposes Prometheus metrics at `/metrics`. The monitoring server starts when either flag is enabled. Outside release mode, `-enable-debug` also enables debug logging.
+- `-version` prints the version and exits.
 
 Sandbox:
 
-- The default concurrency equal to number of CPU, Can be specified with `-parallelism` flag.
+- Parallelism defaults to the CPU count. Set `-parallelism` to a positive integer. If you specify `-cpuset`, the number of CPU sets determines parallelism and `-parallelism` is ignored.
 - `-mount-conf` specifies detailed mount configuration, please refer [File System Mount](https://docs.goj.ac/mount) as a reference (Linux only)
-- `-file-timeout` specifies maximum TTL for file created in file store （e.g. `30m`)
+- `-file-timeout` is disabled by default. With `-file-timeout 30m`, the next cleanup after 30 minutes of inactivity removes the cached file. Reading or registering the file again restarts the timer.
 - The default file store is in memory(`/dev/shm/`), local cache can be specified with `-dir` flag.
 - `-output-limit` specifies size limit of POSIX rlimit of output (default 256MiB)
-- `-copy-out-limit` specifies the default file copy out max (default 64MiB)
+- `-copy-out-limit` specifies the default file copy out max (default 256MiB)
 
 You can find [more available configuration here](https://docs.goj.ac/configuration).
 
@@ -113,7 +117,7 @@ With `"transferLimit": 65536`, exactly 65536 bytes are allowed. Detecting byte 6
   - Or, CopyOut file is not existed after program exited
 - Non Zero Exit Status: Program exited with non 0 status code within time & memory limits
 - Signalled: Program exited with signal (e.g. `SIGSEGV`)
-- Dangerous Syscall: Program denied by the default seccomp filter
+- Dangerous Syscall: The program attempted a syscall denied by seccomp. Linux uses the built-in filter by default.
 - Group Cancelled
   Another command exceeded a pipe transfer limit and caused this process to be terminated.
 - Internal Error:
@@ -162,11 +166,6 @@ When running with kernel >= 5.7, the `go-judge` will try faster `clone3(CLONE_IN
 
 #### Memory Usage
 
-The controller usually consumes `20M` memory and each container usually consumes `20M` + size of tmpfs `2 * 128M`. For each request, it consumes as much as user program limit + extra limit (`16k`) + total copy out max. Notice that the cached file stores in the shared memory (`/dev/shm`) of the host, so please ensure enough size allocated.
+`go-judge` relies on the Go runtime to collect garbage and return unused memory to the operating system. After a burst of requests, the process's resident memory (RSS) may take several minutes to drop.
 
-For example, when concurrency = 4, the container itself can consume as much as `60 + (20+32) * 4M = 268M` + 4 * total copy out + total max memory of requests.
-
-Due to limitation of GO runtime, the memory will not return to OS automatically, which could lead to OOM killer. A background worker was introduced to checks heap usage and invokes GC when necessary.
-
-- `-force-gc-target` default `20m`, the minimal size to trigger GC
-- `-force-gc-interval` default `5s`, the interval to check memory usage
+To set a soft limit on memory managed by the Go runtime in the controller, use the [`GOMEMLIMIT`](https://go.dev/doc/gc-guide#Memory_limit) environment variable. RSS can exceed this limit. Size the controller's budget for the expected concurrency and input and output sizes. Allow additional memory for sandbox processes, memory-mapped files, and temporary filesystems, including the default Linux file cache in `/dev/shm`.

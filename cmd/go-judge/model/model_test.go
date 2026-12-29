@@ -383,3 +383,49 @@ func TestConvertResponse_Basic(t *testing.T) {
 		t.Errorf("unexpected FileError: %+v", resp.Results[0].FileError)
 	}
 }
+
+func TestConvertResponseCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mmap, fail bool
+	}{
+		{name: "mapped", mmap: true},
+		{name: "buffered"},
+		{name: "conversionFailure", mmap: true, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			var raw worker.Response
+			for i := range 3 {
+				f, err := os.CreateTemp(dir, "output")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.WriteString("hello"); err != nil {
+					t.Fatal(err)
+				}
+				if i == 1 && tc.fail {
+					f.Close()
+				}
+				raw.Results = append(raw.Results, worker.Result{Files: map[string]*os.File{"out": f}})
+			}
+			r, err := ConvertResponse(raw, tc.mmap)
+			if (err != nil) != tc.fail {
+				t.Fatal(err)
+			}
+			if err == nil && r.Results[0].Files["out"] != "hello" {
+				t.Fatal("wrong result")
+			}
+			r.Close()
+			for _, result := range raw.Results {
+				f := result.Files["out"]
+				if _, err := f.Stat(); err == nil {
+					t.Fatal("output still open")
+				}
+				if _, err := os.Stat(f.Name()); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("output not removed: %v", err)
+				}
+			}
+		})
+	}
+}

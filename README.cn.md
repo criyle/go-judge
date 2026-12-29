@@ -12,11 +12,13 @@
 
 下载对应平台预编译二进制文件 `go-judge` [Release](https://github.com/criyle/go-judge/releases) 并在终端开启
 
-或者使用 docker
+也可以使用 Docker 运行。
 
 ```bash
-docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge criyle/go-judge
+docker run -it --rm --privileged --shm-size=256m -p 127.0.0.1:5050:5050 --name=go-judge criyle/go-judge
 ```
+
+此示例将端口发布到宿主机的回环地址。`--privileged` 用于嵌套沙箱，会授予容器较高的宿主机权限。如需远程访问，请限制来源地址，启用 `-auth-token` 鉴权并使用加密连接。
 
 ### REST API 接口
 
@@ -65,25 +67,27 @@ docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge cr
 
 ### 配置
 
+配置优先级从高到低为命令行参数、非空的 `ES_*` 环境变量、默认值。例如，`-http-addr` 会覆盖 `ES_HTTP_ADDR`。运行 `go-judge --help` 可查看全部参数和环境变量名。
+
+当 go-judge 以 PID 1 运行时，HTTP、gRPC 和监控的默认监听地址分别为 `:5050`、`:5051` 和 `:5052`，并默认启用 `-release`。gRPC 和监控仍需显式开启。
+
 服务相关:
 
-- 默认监听地址是 `localhost:5050`，使用 `-http-addr` 指定
-- 默认 gRPC 接口处于关闭状态，使用 `-enable-grpc` 开启
-  - 默认 gRPC 监听地址是 `localhost:5051` ，使用 `-grpc-addr` 指定
-- 默认日志等级是 info ，使用 `-silent` 关闭 或 使用 `-release` 开启 release 级别日志(在 docker 中会自动开启)
-- 默认没有开启鉴权，使用 `-auth-token` 指定令牌鉴权
-- 默认没有开启 go 语言调试接口（`localhost:5052/debug`），使用 `-enable-debug` 开启，同时将日志层级设为 Debug
-- 默认没有开启 prometheus 监控接口，使用 `-enable-metrics` 开启 `localhost:5052/metrics`
-- 在启用 go 语言调试接口或者 prometheus 监控接口的情况下，默认监控接口为 `localhost:5052`，使用 `-monitor-addr` 指定
+- 使用 `-http-addr`、`-grpc-addr` 和 `-monitor-addr` 指定监听地址。进程 PID 不为 1 时，默认值分别为 `localhost:5050`、`localhost:5051` 和 `localhost:5052`。
+- 使用 `-enable-grpc` 开启 gRPC 服务。`-grpc-msg-size` 指定 gRPC 消息大小限制（默认 64 MiB）。
+- 使用 `-auth-token` 为 REST 和 gRPC 开启令牌鉴权。默认不启用鉴权。
+- 使用 `-silent` 关闭日志，或使用 `-release` 启用生产环境日志格式。
+- 使用 `-enable-debug` 开启 `/debug/pprof/`，使用 `-enable-metrics` 开启 Prometheus 的 `/metrics`。任意一项开启时，服务才会监听监控地址。`-enable-debug` 也会在非生产模式下启用调试日志。
+- 使用 `-version` 打印版本并退出。
 
 沙箱相关:
 
-- 默认同时运行任务数为和 CPU 数量相同，使用 `-parallelism` 指定
+- 默认并行数为 CPU 数量。`-parallelism` 必须为正数。指定 `-cpuset` 时，并行数由 CPU 集合的数量决定，忽略 `-parallelism`。
 - 使用 `-mount-conf` 指定沙箱文件系统挂载细节，详细请参见 [文件系统挂载](https://docs.goj.ac/cn/mount) (仅 Linux)
-- 使用 `-file-timeout` 指定文件存储文件最大时间。超出时间的文件将会删除。（例如指定 `30m` 时，缓存文件将在创建后 30 分钟删除）
+- `-file-timeout` 默认关闭。设为 `30m` 时，缓存文件在连续 30 分钟未被访问后，下一次定期清理时删除。读取或重新登记文件会重新计时。
 - 默认文件存储在共享内存文件系统中（`/dev/shm/`），可以使用 `-dir` 指定另外的本地目录为文件存储
 - 默认最大输出限制为 `256MiB`，使用 `-output-limit` 指定 POSIX rlimit 的输出限制
-- 默认最大 `copyOut` 文件大小为 `64MiB` ，使用 `-copy-out-limit` 指定
+- 默认最大 `copyOut` 文件大小为 `256MiB` ，使用 `-copy-out-limit` 指定
 
 可以[在此查看更多配置文档](https://docs.goj.ac/cn/configuration)。
 
@@ -117,7 +121,7 @@ docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge cr
   - 或者 `copyOut` 指定文件不存在
 - Non Zero Exit Status: 程序用非 0 返回值退出
 - Signalled: 程序收到结束信号而退出（例如 `SIGSEGV`）
-- Dangerous Syscall: 程序被 `seccomp` 过滤器结束（默认不启用）
+- Dangerous Syscall: 程序调用了被 seccomp 过滤器拒绝的系统调用。Linux 默认启用内置过滤器。
 - Group Cancelled
   同组其他进程的管道输出超限，导致本进程被终止。
 - Internal Error:
@@ -162,11 +166,6 @@ docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge cr
 
 #### 内存使用
 
-控制进程通常会使用 `20M` 内存。每个容器进程通常会占用 `20M` 内存 + 临时文件系统 (tmpfs) 大小 `2 * 128M`。对于每个请求，它将占用 用户程序限制的最大内存 + 额外限制 (`16k`) + 总 copy out 最大限制。请注意，缓存文件存储在宿主机的共享内存中 (`/dev/shm`)，因此请确保分配了足够的空间。
+`go-judge` 由 Go 运行时自动回收内存。负载下降后，运行时会逐步将空闲内存归还给操作系统，进程的常驻内存（RSS）可能需要几分钟才会下降。
 
-比方说当并发数（concurrency）为 4 时，容器本身可能占用高达 `60 + (20+32) * 4M = 268M` + 4 \* 总 copy out 限制 + 总请求的最大内存限制。
-
-由于 Go 语言运行时（runtime）的限制，内存并不会自动返回给操作系统，这可能会导致 OOM Killer 杀死进程。因此引入了一个后台工作线程，用于检查堆内存使用情况并在必要时调用垃圾收集（GC）。
-
-- `-force-gc-target` 默认 `20m`，触发 GC 的最小堆内存使用量
-- `-force-gc-interval` 默认 `5s`，检查内存使用情况的间隔时间
+如需控制主进程中由 Go 运行时管理的内存，可设置环境变量 [`GOMEMLIMIT`](https://go.dev/doc/gc-guide#Memory_limit)。这是软限制，进程的 RSS 可能超过该值。请根据并发数和输入输出大小评估内存需求，并为沙箱进程、内存映射文件和临时文件系统（包括 Linux 上默认用于文件缓存的 `/dev/shm`）预留空间。

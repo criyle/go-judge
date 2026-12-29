@@ -100,12 +100,11 @@ func assertStoreDirEmpty(t *testing.T, dir string) {
 	}
 }
 
-func TestFileStreamGRPCRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	fs := filestore.NewFileLocalStore(dir)
+func testExecutorClient(t *testing.T, server pb.ExecutorServer) pb.ExecutorClient {
+	t.Helper()
 	listener := bufconn.Listen(4 * fileStreamChunkSize)
 	grpcServer := grpc.NewServer()
-	pb.RegisterExecutorServer(grpcServer, &execServer{fs: fs})
+	pb.RegisterExecutorServer(grpcServer, server)
 	go func() {
 		_ = grpcServer.Serve(listener)
 	}()
@@ -126,7 +125,13 @@ func TestFileStreamGRPCRoundTrip(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 
-	client := pb.NewExecutorClient(conn)
+	return pb.NewExecutorClient(conn)
+}
+
+func TestFileStreamGRPCRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	fs := filestore.NewFileLocalStore(dir)
+	client := testExecutorClient(t, &execServer{fs: fs})
 	want := bytes.Repeat([]byte("abcdef"), (2*fileStreamChunkSize+123)/6+1)
 	want = want[:2*fileStreamChunkSize+123]
 

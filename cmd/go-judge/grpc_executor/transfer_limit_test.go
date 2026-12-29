@@ -112,10 +112,7 @@ func TestPipeTransferStatus(t *testing.T) {
 		if fields["status"] != tt.name || fields["exitOrder"] != float64(tt.order) || fields["pipeIndex"] != nil || fields["terminationReason"] != nil {
 			t.Fatalf("unexpected response %s", data)
 		}
-		rpc, err := convertPBResult(r)
-		if err != nil {
-			t.Fatal(err)
-		}
+		rpc := convertPBResult(r)
 		data, err = proto.Marshal(rpc)
 		if err != nil {
 			t.Fatal(err)

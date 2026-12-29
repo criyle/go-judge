@@ -17,7 +17,6 @@ import (
 	"github.com/criyle/go-judge/cmd/go-judge/model"
 	"github.com/criyle/go-judge/envexec"
 	"github.com/criyle/go-judge/worker"
-	"github.com/gin-gonic/gin"
 	"go.uber.org/zap/zaptest"
 )
 
@@ -29,19 +28,12 @@ type mockWorker struct {
 	worker.Worker
 }
 
-func (m *mockWorker) Submit(_ context.Context, req *worker.Request) (<-chan worker.Response, <-chan struct{}) {
-	// Mock implementation
-	rtCh := make(chan worker.Response, 1)
-	rtCh <- worker.Response{
-		RequestID: req.RequestID,
-		Results:   []worker.Result{m.Result},
-		Error:     m.Error,
-	}
-	return rtCh, nil
+func (m *mockWorker) Submit(_ context.Context, req *worker.Request) worker.Response {
+	return worker.Response{RequestID: req.RequestID, Results: []worker.Result{m.Result}, Error: m.Error}
 }
 
 func TestHandleRunInvalidTransferLimit(t *testing.T) {
-	router := gin.New()
+	router := http.NewServeMux()
 	NewCmdHandle(&mockWorker{}, nil, zaptest.NewLogger(t)).Register(router)
 	for _, tc := range []struct {
 		body string
@@ -61,7 +53,7 @@ func TestHandleRunInvalidTransferLimit(t *testing.T) {
 }
 
 func TestHandleRunMissingFileReturnsNotFound(t *testing.T) {
-	router := gin.New()
+	router := http.NewServeMux()
 	cmdHandle := NewCmdHandle(&mockWorker{}, nil, zaptest.NewLogger(t))
 	cmdHandle.Register(router)
 
@@ -84,7 +76,7 @@ func TestHandleRunMissingFileReturnsNotFound(t *testing.T) {
 }
 
 func TestHandleRunOtherWorkerErrorReturnsInternalServerError(t *testing.T) {
-	router := gin.New()
+	router := http.NewServeMux()
 	cmdHandle := NewCmdHandle(&mockWorker{Error: fmt.Errorf("container unavailable")}, nil, zaptest.NewLogger(t))
 	cmdHandle.Register(router)
 
@@ -144,8 +136,8 @@ func assertWorkerResultEqualsModelResult(a worker.Result, b model.Result) error 
 
 // TestHandleRun tests the handleRun method of the cmdHandle
 func TestHandleRun(t *testing.T) {
-	// Create a new Gin router
-	router := gin.Default()
+	// Create a new HTTP router
+	router := http.NewServeMux()
 	// Create a mock worker
 	mockWorker := &mockWorker{
 		Result: worker.Result{
@@ -235,5 +227,38 @@ func TestHandleRun(t *testing.T) {
 	// Check if the response matches the expected result
 	if err := assertWorkerResultEqualsModelResult(mockWorker.Result, response[0]); err != nil {
 		t.Fatalf("Expected result to match, but got error: %v", err)
+	}
+}
+
+type queuedWorker struct {
+	worker.Worker
+	submitted chan struct{}
+}
+
+func (w queuedWorker) Submit(ctx context.Context, _ *worker.Request) worker.Response {
+	close(w.submitted)
+	<-ctx.Done()
+	return worker.Response{Error: ctx.Err()}
+}
+
+func TestCancelQueuedRun(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w := queuedWorker{submitted: make(chan struct{})}
+	mux := http.NewServeMux()
+	NewCmdHandle(w, nil, zaptest.NewLogger(t)).Register(mux)
+	req := httptest.NewRequestWithContext(ctx, "POST", "/run", bytes.NewBufferString(`{"cmd":[{"args":["/bin/true"]}]}`))
+	done := make(chan struct{})
+	go func() { defer close(done); mux.ServeHTTP(httptest.NewRecorder(), req) }()
+	select {
+	case <-w.submitted:
+		cancel()
+	case <-time.After(time.Second):
+		t.Fatal("request not submitted")
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("handler waiting on canceled queued request")
 	}
 }

@@ -49,12 +49,16 @@ func (e *execServer) Exec(ctx context.Context, req *pb.Request) (*pb.Response, e
 	if ce := e.logger.Check(zap.DebugLevel, "request"); ce != nil {
 		ce.Write(zap.String("body", fmt.Sprintf("%+v", r)))
 	}
-	rtCh, _ := e.worker.Submit(ctx, r)
-	rt := <-rtCh
+	rt := e.worker.Submit(ctx, r)
+	if err := ctx.Err(); err != nil {
+		rt.Discard()
+		return nil, status.FromContextError(err).Err()
+	}
 	if ce := e.logger.Check(zap.DebugLevel, "response"); ce != nil {
 		ce.Write(zap.String("body", fmt.Sprintf("%+v", rt)))
 	}
 	if rt.Error != nil {
+		rt.Discard()
 		code := codes.Internal
 		if errors.Is(rt.Error, worker.ErrFileNotFound) {
 			code = codes.NotFound
@@ -65,9 +69,10 @@ func (e *execServer) Exec(ctx context.Context, req *pb.Request) (*pb.Response, e
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	resp, err := convertPBResponse(ret)
-	if err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
+	resp := convertPBResponse(ret)
+	if err := ctx.Err(); err != nil {
+		rt.DiscardCached()
+		return nil, status.FromContextError(err).Err()
 	}
 	return resp, nil
 }
@@ -107,14 +112,14 @@ func (e *execServer) FileAdd(c context.Context, fc *pb.FileContent) (*pb.FileID,
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	defer f.Close()
 	defer func() {
+		f.Close()
 		if err != nil {
 			os.Remove(f.Name())
 		}
 	}()
 
-	if _, err := f.Write(fc.GetContent()); err != nil {
+	if _, err = f.Write(fc.GetContent()); err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 	fid, err := e.fs.Add(fc.GetName(), f.Name())
@@ -134,23 +139,19 @@ func (e *execServer) FileDelete(c context.Context, f *pb.FileID) (*emptypb.Empty
 	return &emptypb.Empty{}, nil
 }
 
-func convertPBResponse(r model.Response) (*pb.Response, error) {
-	res := pb.Response_builder{
+func convertPBResponse(r model.Response) *pb.Response {
+	results := make([]*pb.Response_Result, len(r.Results))
+	for i, result := range r.Results {
+		results[i] = convertPBResult(result)
+	}
+	return pb.Response_builder{
 		RequestID: r.RequestID,
-		Results:   make([]*pb.Response_Result, 0, len(r.Results)),
+		Results:   results,
 		Error:     r.ErrorMsg,
 	}.Build()
-	for _, c := range r.Results {
-		rt, err := convertPBResult(c)
-		if err != nil {
-			return nil, err
-		}
-		res.SetResults(append(res.GetResults(), rt))
-	}
-	return res, nil
 }
 
-func convertPBResult(r model.Result) (*pb.Response_Result, error) {
+func convertPBResult(r model.Result) *pb.Response_Result {
 	return pb.Response_Result_builder{
 		Status:     pb.Response_Result_StatusType(r.Status),
 		ExitOrder:  int32(r.ExitOrder),
@@ -163,7 +164,7 @@ func convertPBResult(r model.Result) (*pb.Response_Result, error) {
 		Files:      r.Buffs,
 		FileIDs:    r.FileIDs,
 		FileError:  convertPBFileError(r.FileError),
-	}.Build(), nil
+	}.Build()
 }
 
 func convertPBFileError(fe []envexec.FileError) []*pb.Response_FileError {

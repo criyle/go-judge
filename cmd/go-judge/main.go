@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,8 +15,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
-	"strings"
 	"syscall"
 	"time"
 
@@ -30,15 +29,12 @@ import (
 	"github.com/criyle/go-judge/filestore"
 	"github.com/criyle/go-judge/pb"
 	"github.com/criyle/go-judge/worker"
-	ginzap "github.com/gin-contrib/zap"
-	"github.com/gin-gonic/gin"
 	grpc_prometheus "github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus"
 	grpc_auth "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
 	grpc_logging "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	grpc_recovery "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	ginprometheus "github.com/zsais/go-gin-prometheus"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zapgrpc"
@@ -107,9 +103,6 @@ func main() {
 			stops = append(stops, stop)
 		}
 	}
-
-	// background force GC worker
-	newForceGCWorker(conf)
 
 	// Graceful shutdown...
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
@@ -314,42 +307,16 @@ func prefork(envPool worker.EnvironmentPool, prefork int) {
 }
 
 func initHTTPMux(conf *config.Config, work worker.Worker, fs filestore.FileStore, builderParam map[string]any) http.Handler {
-	var r *gin.Engine
-	if conf.Release {
-		gin.SetMode(gin.ReleaseMode)
-	}
-	r = gin.New()
-	r.Use(ginzap.Ginzap(logger, "", false))
-	r.Use(ginzap.RecoveryWithZap(logger, true))
+	api := http.NewServeMux()
+	restexecutor.NewCmdHandle(work, conf.SrcPrefix, logger).Register(api)
+	restexecutor.NewFileHandle(fs).Register(api)
+	wsexecutor.New(work, conf.SrcPrefix, logger).Register(api)
 
-	// Metrics Handle
-	if conf.EnableMetrics {
-		initGinMetrics(r)
-	}
-
-	// Version handle
-	r.GET("/version", generateHandleVersion(conf, builderParam))
-
-	// Config handle
-	r.GET("/config", generateHandleConfig(conf, builderParam))
-
-	// Add auth token
-	if conf.AuthToken != "" {
-		r.Use(tokenAuth(conf.AuthToken))
-		logger.Info("Attach token auth")
-	}
-
-	// Rest Handle
-	cmdHandle := restexecutor.NewCmdHandle(work, conf.SrcPrefix, logger)
-	cmdHandle.Register(r)
-	fileHandle := restexecutor.NewFileHandle(fs)
-	fileHandle.Register(r)
-
-	// WebSocket Handle
-	wsHandle := wsexecutor.New(work, conf.SrcPrefix, logger)
-	wsHandle.Register(r)
-
-	return r
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /version", generateHandleVersion(conf, builderParam))
+	mux.HandleFunc("GET /config", generateHandleConfig(conf, builderParam))
+	mux.Handle("/", tokenAuth(conf.AuthToken, api))
+	return httpMiddleware(mux, logger, conf.EnableMetrics)
 }
 
 func initMonitorHTTPMux(conf *config.Config) http.Handler {
@@ -437,29 +404,6 @@ func newGRPCServer(conf *config.Config, esServer pb.ExecutorServer) *grpc.Server
 	pb.RegisterExecutorServer(grpcServer, esServer)
 	prometheus.MustRegister(prom)
 	return grpcServer
-}
-
-func initGinMetrics(r *gin.Engine) {
-	p := ginprometheus.NewWithConfig(ginprometheus.Config{
-		Subsystem:          "gin",
-		DisableBodyReading: true,
-	})
-	p.ReqCntURLLabelMappingFn = func(c *gin.Context) string {
-		return c.FullPath()
-	}
-	r.Use(p.HandlerFunc())
-}
-
-func tokenAuth(token string) gin.HandlerFunc {
-	const bearer = "Bearer "
-	return func(c *gin.Context) {
-		reqToken := c.GetHeader("Authorization")
-		if strings.HasPrefix(reqToken, bearer) && reqToken[len(bearer):] == token {
-			c.Next()
-			return
-		}
-		c.AbortWithStatus(http.StatusUnauthorized)
-	}
 }
 
 func grpcTokenAuth(token string) func(context.Context) (context.Context, error) {
@@ -572,27 +516,10 @@ func newWorker(conf *config.Config, envPool worker.EnvironmentPool, fs filestore
 	return w
 }
 
-func newForceGCWorker(conf *config.Config) {
-	go func() {
-		ticker := time.NewTicker(conf.ForceGCInterval)
-		for {
-			var mem runtime.MemStats
-			runtime.ReadMemStats(&mem)
-			if mem.HeapInuse > uint64(*conf.ForceGCTarget) {
-				logger.Info("Force GC as heap_in_use > target",
-					zap.Stringer("heap_in_use", envexec.Size(mem.HeapInuse)),
-					zap.Stringer("target", *conf.ForceGCTarget))
-				runtime.GC()
-				debug.FreeOSMemory()
-			}
-			<-ticker.C
-		}
-	}()
-}
-
-func generateHandleVersion(_ *config.Config, _ map[string]any) func(*gin.Context) {
-	return func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
+func generateHandleVersion(_ *config.Config, _ map[string]any) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		json.NewEncoder(w).Encode(map[string]any{
 			"buildVersion":      version.Version,
 			"goVersion":         runtime.Version(),
 			"platform":          runtime.GOARCH,
@@ -612,9 +539,10 @@ func generateHandleVersion(_ *config.Config, _ map[string]any) func(*gin.Context
 	}
 }
 
-func generateHandleConfig(conf *config.Config, builderParam map[string]any) func(*gin.Context) {
-	return func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
+func generateHandleConfig(conf *config.Config, builderParam map[string]any) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		json.NewEncoder(w).Encode(map[string]any{
 			"copyOutOptional":   true,
 			"pipeProxy":         true,
 			"symlink":           true,

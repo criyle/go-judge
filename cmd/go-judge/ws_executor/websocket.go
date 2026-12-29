@@ -2,18 +2,16 @@ package wsexecutor
 
 import (
 	"context"
-	"fmt"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/criyle/go-judge/cmd/go-judge/model"
 	"github.com/criyle/go-judge/cmd/go-judge/stream"
 	"github.com/criyle/go-judge/worker"
-	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"go.uber.org/zap"
 )
@@ -22,7 +20,7 @@ var _ Register = &wsHandle{}
 
 // Register registers web socket handle /ws
 type Register interface {
-	Register(*gin.Engine)
+	Register(*http.ServeMux)
 }
 
 // New creates new websocket handle
@@ -41,9 +39,10 @@ var upgrader = websocket.Upgrader{
 }
 
 const (
-	writeWait  = 10 * time.Second
-	pongWait   = 60 * time.Second
-	pingPeriod = 50 * time.Second
+	maxPendingRequests = 128
+	writeWait          = 10 * time.Second
+	pongWait           = 60 * time.Second
+	pingPeriod         = 50 * time.Second
 )
 
 type wsHandle struct {
@@ -57,163 +56,140 @@ type wsRequest struct {
 	CancelRequestID string `json:"cancelRequestId"`
 }
 
-func (h *wsHandle) Register(r *gin.Engine) {
-	r.GET("/ws", h.handleWS)
-	r.GET("/stream", h.handleStream)
+func (h *wsHandle) Register(r *http.ServeMux) {
+	r.HandleFunc("GET /ws", h.handleWS)
+	r.HandleFunc("GET /stream", h.handleStream)
 }
 
-func (h *wsHandle) handleWS(c *gin.Context) {
-	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+// The handler owns the connection. Gorilla permits control frames concurrently
+// with the single data writer. Closing the socket interrupts blocked I/O.
+func (h *wsHandle) serve(w http.ResponseWriter, req *http.Request, run func(context.Context, *websocket.Conn) error) {
+	conn, err := upgrader.Upgrade(w, req, nil)
 	if err != nil {
-		c.Error(err)
-		c.AbortWithStatusJSON(http.StatusBadRequest, err.Error())
+		h.logger.Debug("websocket upgrade", zap.Error(err))
 		return
 	}
-	resultCh := make(chan model.Response, 128)
-	cm := newContextMap()
+	ctx, cancel := context.WithCancel(req.Context())
+	defer cancel()
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(pongWait))
+	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(pongWait)) })
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	if err := run(ctx, conn); err != nil && !isExpectedWSClose(err) {
+		h.logger.Debug("websocket", zap.Error(err))
+	}
+}
 
-	handleRequest := func(baseCtx context.Context, req *wsRequest) error {
-		if req.CancelRequestID != "" {
-			h.logger.Debug("ws cancel", zap.String("requestId", req.CancelRequestID))
-			cm.Remove(req.CancelRequestID)
-			return nil
-		}
-		r, err := model.ConvertRequest(&req.Request, h.srcPrefix)
-		if err != nil {
-			return fmt.Errorf("ws convert error: %w", err)
-		}
+func (h *wsHandle) handleWS(w http.ResponseWriter, req *http.Request) {
+	h.serve(w, req, h.runWS)
+}
 
-		ctx, cancel := context.WithCancel(baseCtx)
-		if err := cm.Add(r.RequestID, cancel); err != nil {
-			select {
-			case <-baseCtx.Done():
-			case resultCh <- model.Response{
-				RequestID: req.RequestID,
-				ErrorMsg:  err.Error(),
-			}:
+func ping(conn *websocket.Conn) error {
+	return conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait))
+}
+
+func readRequests(ctx context.Context, conn *websocket.Conn, requests chan<- wsRequest, cancel context.CancelCauseFunc) {
+	for {
+		var req wsRequest
+		if err := conn.ReadJSON(&req); err != nil {
+			cancel(err)
+			conn.Close()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case requests <- req:
+		}
+	}
+}
+
+// Only this loop writes responses and owns the pending request IDs.
+func (h *wsHandle) runWS(base context.Context, conn *websocket.Conn) error {
+	ctx, cancel := context.WithCancelCause(base)
+	defer cancel(nil)
+	pending := make(pendingRequests)
+	requests := make(chan wsRequest)
+	results := make(chan worker.Response)
+	go readRequests(ctx, conn, requests, cancel)
+	ticker := time.NewTicker(pingPeriod)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-ticker.C:
+			if err := ping(conn); err != nil {
+				return err
 			}
-			cancel()
-			h.logger.Debug("ws request error", zap.Error(err))
-			return nil
-		}
-
-		go func() {
-			defer cm.Remove(r.RequestID)
-
-			if ce := h.logger.Check(zap.DebugLevel, "ws request"); ce != nil {
-				ce.Write(zap.String("body", fmt.Sprintf("%+v", r)))
+		case req := <-requests:
+			if req.CancelRequestID != "" {
+				pending.Cancel(req.CancelRequestID)
+				continue
 			}
-			retCh, started := h.worker.Submit(ctx, r)
-			var ret worker.Response
-			select {
-			case <-baseCtx.Done(): // if connection lost
-				return
-			case <-ctx.Done(): // if context cancelled by cancelling request
+			r, err := model.ConvertRequest(&req.Request, h.srcPrefix)
+			if err != nil {
+				return err
+			}
+			job, stop := context.WithCancel(ctx)
+			if err := pending.Add(r.RequestID, stop); err != nil {
+				stop()
+				if err := writeResult(conn, worker.Response{RequestID: r.RequestID, Error: err}); err != nil {
+					return err
+				}
+				continue
+			}
+			go func() {
+				result := h.worker.Submit(job, r)
 				select {
-				case <-started: // if started, wait for result
-					ret = <-retCh
-				default: // not started
-					ret = worker.Response{
-						RequestID: r.RequestID,
-						Error:     fmt.Errorf("request cancelled before execute"),
+				case <-ctx.Done():
+					result.Discard()
+				case results <- result:
+				}
+			}()
+		case result := <-results:
+			pending.Remove(result.RequestID)
+			if err := writeResult(conn, result); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func writeResult(conn *websocket.Conn, result worker.Response) error {
+	resp, err := model.ConvertResponse(result, false)
+	conn.SetWriteDeadline(time.Now().Add(writeWait))
+	if err != nil {
+		return conn.WriteJSON(model.Response{RequestID: result.RequestID, ErrorMsg: err.Error()})
+	}
+	if err := conn.WriteJSON(resp); err != nil {
+		result.DiscardCached()
+		return err
+	}
+	return nil
+}
+
+func (h *wsHandle) handleStream(w http.ResponseWriter, req *http.Request) {
+	h.serve(w, req, func(ctx context.Context, conn *websocket.Conn) error {
+		// The interactive send loop may block waiting for process output.
+		go func() {
+			ticker := time.NewTicker(pingPeriod)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if ping(conn) != nil {
+						conn.Close()
+						return
 					}
 				}
-			case ret = <-retCh:
-			}
-			if ce := h.logger.Check(zap.DebugLevel, "response"); ce != nil {
-				ce.Write(zap.String("body", fmt.Sprintf("%+v", ret)))
-			}
-
-			resp, err := model.ConvertResponse(ret, false)
-			if err != nil {
-				resp = model.Response{
-					RequestID: r.RequestID,
-					ErrorMsg:  resp.ErrorMsg,
-				}
-			}
-			select {
-			case <-baseCtx.Done():
-			case resultCh <- resp:
 			}
 		}()
-		return nil
-	}
-
-	// read request
-	go func() {
-		defer conn.Close()
-		conn.SetReadDeadline(time.Now().Add(pongWait))
-		conn.SetPongHandler(func(string) error {
-			conn.SetReadDeadline(time.Now().Add(pongWait))
-			return nil
-		})
-
-		baseCtx, baseCancel := context.WithCancel(context.TODO())
-		defer baseCancel()
-
-		for {
-			req := new(wsRequest)
-			if err := conn.ReadJSON(req); err != nil {
-				if !isExpectedWSClose(err) {
-					h.logger.Info("ws read error", zap.Error(err))
-				}
-				return
-			}
-			if err := handleRequest(baseCtx, req); err != nil {
-				h.logger.Info("ws handle error", zap.Error(err))
-				return
-			}
-		}
-	}()
-
-	// write result
-	go func() {
-		defer conn.Close()
-		ticker := time.NewTicker(pingPeriod)
-		defer ticker.Stop()
-		for {
-			select {
-			case r := <-resultCh:
-				conn.SetWriteDeadline(time.Now().Add(writeWait))
-				if err := conn.WriteJSON(r); err != nil {
-					if !isExpectedWSClose(err) {
-						h.logger.Info("ws write error", zap.Error(err))
-					}
-					return
-				}
-			case <-ticker.C:
-				conn.SetWriteDeadline(time.Now().Add(writeWait))
-				if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
-					return
-				}
-			}
-		}
-	}()
-}
-
-func (h *wsHandle) handleStream(c *gin.Context) {
-	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
-	if err != nil {
-		c.Error(err)
-		c.AbortWithStatusJSON(http.StatusBadRequest, err.Error())
-		return
-	}
-	conn.SetReadDeadline(time.Now().Add(pongWait))
-	conn.SetPongHandler(func(string) error {
-		conn.SetReadDeadline(time.Now().Add(pongWait))
-		return nil
+		return stream.Start(ctx, &streamWrapper{conn: conn}, h.worker, h.srcPrefix, h.logger)
 	})
-	ctx, cancel := context.WithCancel(context.TODO())
-	defer cancel()
-
-	w := &streamWrapper{ctx: ctx, conn: conn, sendCh: make(chan stream.Response)}
-	go w.sendLoop()
-	if err := stream.Start(ctx, w, h.worker, h.srcPrefix, h.logger); err != nil {
-		if !isExpectedWSClose(err) {
-			h.logger.Debug("stream start", zap.Error(err))
-			c.Error(err)
-		}
-	}
 }
 
 func isExpectedWSClose(err error) bool {
@@ -233,35 +209,30 @@ func isExpectedWSClose(err error) bool {
 	return false
 }
 
-type contextMap struct {
-	m  map[string]context.CancelFunc
-	mu sync.Mutex
-}
+type pendingRequests map[string]context.CancelFunc
 
-func newContextMap() *contextMap {
-	return &contextMap{m: make(map[string]context.CancelFunc)}
-}
-
-func (c *contextMap) Add(reqID string, cancel context.CancelFunc) error {
+func (c pendingRequests) Add(reqID string, cancel context.CancelFunc) error {
 	if reqID == "" {
-		return fmt.Errorf("empty request id")
+		return errors.New("empty request id")
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if _, exist := c.m[reqID]; exist {
+	if _, exists := c[reqID]; exists {
 		return fmt.Errorf("duplicated request id: %q", reqID)
 	}
-	c.m[reqID] = cancel
+	if len(c) >= maxPendingRequests {
+		return errors.New("too many outstanding websocket requests")
+	}
+	c[reqID] = cancel
 	return nil
 }
 
-func (c *contextMap) Remove(reqID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if cancel, exist := c.m[reqID]; exist {
-		delete(c.m, reqID)
+// Reserve canceled IDs until the original job returns its result.
+func (c pendingRequests) Cancel(reqID string) {
+	if cancel := c[reqID]; cancel != nil {
 		cancel()
 	}
+}
+
+func (c pendingRequests) Remove(reqID string) {
+	c.Cancel(reqID)
+	delete(c, reqID)
 }

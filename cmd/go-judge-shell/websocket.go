@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -98,7 +99,7 @@ func (s *websocketStream) Send(req *stream.Request) error {
 			return err
 		}
 	default:
-		return fmt.Errorf("invalid request")
+		return errors.New("invalid request")
 	}
 	return nil
 }

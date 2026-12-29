@@ -187,3 +187,36 @@ func relayCPULabel(expectWorkerCPU bool) string {
 	}
 	return "<worker>"
 }
+
+func TestPipeTransferLimit(t *testing.T) {
+	// Wait for the reader's ready byte so cancellation targets a running process.
+	for _, tc := range []struct{ data, reader, writerStatus, readerStatus string }{
+		{"ab", "cat >/dev/null", "Accepted", "Accepted"},
+		{"abc", "exec sleep 10", "Output Limit Exceeded", "Group Cancelled"},
+	} {
+		t.Run(tc.data, func(t *testing.T) {
+			cmd := func(script string) Cmd {
+				return Cmd{
+					Args:     []string{"/bin/sh", "-c", script},
+					Env:      []string{"PATH=/usr/bin:/bin"},
+					Files:    []*CmdFile{nil, nil, {Name: "stderr", Max: 1024}},
+					CPULimit: 2e9, MemoryLimit: 64 << 20, ProcLimit: 4,
+				}
+			}
+			req := Request{
+				Cmd: []Cmd{cmd("read ready && printf " + tc.data), cmd("echo ready; " + tc.reader)},
+				PipeMapping: []PipeMap{
+					{In: PipeIndex{1, 1}, Out: PipeIndex{0, 0}},
+					{In: PipeIndex{0, 1}, Out: PipeIndex{1, 0}, TransferLimit: 2, Name: "trace", Max: 8},
+				},
+			}
+			results, _ := postRunRequest(t, req, 5*time.Second)
+			if len(results) != 2 || results[0].Status != tc.writerStatus || results[1].Status != tc.readerStatus || results[0].Files["trace"] != "ab" {
+				t.Fatalf("unexpected pipe results: %+v", results)
+			}
+			if len(tc.data) > 2 && results[0].ExitOrder != -2 {
+				t.Fatalf("wrong mapping: %+v", results)
+			}
+		})
+	}
+}

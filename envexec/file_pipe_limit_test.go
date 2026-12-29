@@ -248,3 +248,18 @@ func TestLimitedProxyAfterReaderExit(t *testing.T) {
 		}
 	}
 }
+
+func TestPipeOverflowAfterIndependentKill(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	p := &pipeWaitProcess{result: RunnerResult{Status: runner.StatusTimeLimitExceeded, ExitStatus: 9, ExitTimeNS: 10}, onResult: func() {}}
+	c := &Cmd{Environment: p, Waiter: func(context.Context, Process) bool {
+		// The process already exited at t=10, but its waiter observes the overflow first.
+		cancel(&pipeOverflow{at: 11})
+		return false
+	}}
+	_, collateral := runSingleWait(ctx, p, c, nil, nil)
+	if collateral {
+		t.Fatal("independent kill was relabelled as group cancellation")
+	}
+}

@@ -28,6 +28,15 @@ func getDevNull() *os.File {
 	return devNull
 }
 
+// Match the clock used by the Linux runner for Result.ExitTimeNS.
+func pipeOverflowTime() int64 {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
+		return 0
+	}
+	return ts.Nano()
+}
+
 // pipeQueuedBytes holds the original descriptor without switching it to blocking mode.
 func pipeQueuedBytes(src *os.File) (Size, error) {
 	raw, err := src.SyscallConn()

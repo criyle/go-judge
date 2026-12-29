@@ -106,13 +106,15 @@ func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, on
 	// Freeze the per-process cause before Result waits for cleanup. A later
 	// overflow in another command must not relabel an independent timeout.
 	cancel()
-	pipeCancelled := IsPipeOverflow(ctx)
+	overflow, _ := context.Cause(ctx).(*pipeOverflow)
 
 	result := process.Result()
 	if onExit != nil {
 		onExit(process.FinishedAt())
 	}
-	if !pipeCancelled || timedOut {
+	// The process may have exited before cancellation even if its waiter
+	// only observed completion afterwards.
+	if overflow == nil || timedOut || (result.ExitTimeNS > 0 && result.ExitTimeNS <= overflow.at) {
 		return result, false
 	}
 	// Some backends terminate a job without delivering a POSIX signal.

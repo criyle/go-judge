@@ -4,6 +4,8 @@ package envexec
 
 import "os"
 
+func pipeOverflowTime() int64 { return 0 }
+
 func armPipeCheck(*os.File) {}
 
 func writeLimited(dst, _ *os.File, data []byte, _ Size) bool {

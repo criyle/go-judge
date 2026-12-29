@@ -69,7 +69,7 @@ func (t *pipeTransfers) forward(index int, p Pipe, src, dst, buffer *os.File) (c
 		n, readErr := src.Read(buf)
 		overflow := limited && Size(n) > remaining
 		if overflow {
-			t.cancel(&pipeOverflow{index: index})
+			t.cancel(&pipeOverflow{index: index, at: pipeOverflowTime()})
 			n--
 		}
 		if n > 0 {

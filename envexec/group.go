@@ -129,7 +129,10 @@ type pipeTransfers struct {
 	collectors []pipeCollector
 }
 
-type pipeOverflow struct{ index int }
+type pipeOverflow struct {
+	index int
+	at    int64 // CLOCK_MONOTONIC in nanoseconds, when available
+}
 
 func (*pipeOverflow) Error() string { return "pipe transfer limit exceeded" }
 

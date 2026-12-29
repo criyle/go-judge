@@ -17,7 +17,10 @@ func (t *pipeTransfers) pipeProxy(index int, p Pipe, src, dst, buffer *os.File) 
 	if buffer != nil {
 		done = make(chan struct{})
 		p.Limit = min(p.Limit, math.MaxInt64)
-		pc = &pipeCollector{done: done, buffer: buffer, name: p.Name, limit: p.Limit, storage: true, captureErr: &captureErr}
+		pc = &pipeCollector{
+			done: done, buffer: buffer, name: p.Name,
+			limit: p.Limit, storage: true, captureErr: &captureErr,
+		}
 	}
 	relay := func() {
 		defer src.Close()
@@ -72,30 +75,41 @@ func (t *pipeTransfers) forward(index int, p Pipe, src, dst, buffer *os.File) (c
 			t.cancel(&pipeOverflow{index: index, at: pipeOverflowTime()})
 			n--
 		}
-		if n > 0 {
-			if capture > 0 {
-				k := min(capture, Size(n))
-				if _, captureErr = buffer.Write(buf[:k]); captureErr != nil {
-					capture = 0
-				} else {
-					capture -= k
-				}
+		if n == 0 {
+			if overflow || readErr != nil {
+				return
 			}
+			continue
+		}
+		if capture > 0 {
+			k := min(capture, Size(n))
+			if _, captureErr = buffer.Write(buf[:k]); captureErr != nil {
+				capture = 0
+			} else {
+				capture -= k
+			}
+		}
+		if limited {
+			remaining -= Size(n)
+		}
+		if dst != nil {
+			// After cancellation, offer the allowed prefix once. Retrying a
+			// stalled final write could prevent the group from finishing.
+			if overflow {
+				armPipeCheck(dst)
+				_, _ = dst.Write(buf[:n])
+				return
+			}
+			var ok bool
 			if limited {
-				remaining -= Size(n)
+				ok = writeLimited(dst, src, buf[:n], remaining)
+			} else {
+				_, err := dst.Write(buf[:n])
+				ok = err == nil
 			}
-			if dst != nil {
-				var ok bool
-				if limited {
-					ok = writeLimited(dst, src, buf[:n], remaining)
-				} else {
-					_, err := dst.Write(buf[:n])
-					ok = err == nil
-				}
-				if !ok {
-					dst.Close()
-					dst = nil
-				}
+			if !ok {
+				dst.Close()
+				dst = nil
 			}
 		}
 		if overflow || readErr != nil {

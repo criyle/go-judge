@@ -12,6 +12,11 @@ import (
 )
 
 func TestPipeOverflowWhileReceiverBlocked(t *testing.T) {
+	t.Run("queued", func(t *testing.T) { checkBlockedOverflow(t, "ab") })
+	t.Run("already read", func(t *testing.T) { checkBlockedOverflow(t, "abc") })
+}
+
+func checkBlockedOverflow(t *testing.T, initial string) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
 	tr := pipeTransfers{cancel: cancel}
@@ -28,8 +33,8 @@ func TestPipeOverflowWhileReceiverBlocked(t *testing.T) {
 	defer src.Close()
 	defer in.Close()
 
-	// Fill the downstream pipe so forwarding cannot finish. Only the queued
-	// byte in the upstream pipe can reveal the overflow.
+	// Fill the downstream pipe so forwarding cannot finish. Check both sides
+	// of the boundary before and during a stalled write.
 	size, err := unix.FcntlInt(r.Fd(), unix.F_GETPIPE_SZ, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -37,19 +42,23 @@ func TestPipeOverflowWhileReceiverBlocked(t *testing.T) {
 	if _, err := w.Write(make([]byte, size)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := in.Write([]byte("ab")); err != nil {
+	if _, err := in.Write([]byte(initial)); err != nil {
 		t.Fatal(err)
 	}
+	done := make(chan struct{})
 	tr.Go(func() {
+		defer close(done)
 		tr.forward(1, Pipe{TransferLimit: 2}, src, w, nil)
 	})
-	select {
-	case <-ctx.Done():
-		t.Fatal("exact limit reported as overflow")
-	case <-time.After(150 * time.Millisecond):
-	}
-	if _, err := in.Write([]byte("c")); err != nil {
-		t.Fatal(err)
+	if initial == "ab" {
+		select {
+		case <-ctx.Done():
+			t.Fatal("exact limit reported as overflow")
+		case <-time.After(150 * time.Millisecond):
+		}
+		if _, err := in.Write([]byte("c")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	select {
 	case <-ctx.Done():
@@ -59,7 +68,11 @@ func TestPipeOverflowWhileReceiverBlocked(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("blocked write hid overflow")
 	}
-	tr.Wait()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("relay still blocked after overflow")
+	}
 }
 
 // A slow reader may legitimately pause across several overflow checks.

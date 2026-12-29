@@ -112,7 +112,7 @@ func TestPipeTransferStatus(t *testing.T) {
 		{envexec.StatusOutputLimitExceeded, "Output Limit Exceeded", 6, -1},
 		{envexec.StatusOutputLimitExceeded, "Output Limit Exceeded", 6, -3},
 		{envexec.StatusOutputLimitExceeded, "Output Limit Exceeded", 6, 2},
-		{cancelled, "Group Cancelled", 15, 1},
+		{cancelled, "Group Cancelled", 14, 1},
 		{envexec.StatusNonzeroExitStatus, "Nonzero Exit Status", 8, 1},
 	} {
 		res, err := model.ConvertResponse(worker.Response{Results: []worker.Result{{Status: tt.status, ExitOrder: tt.order}}}, false)

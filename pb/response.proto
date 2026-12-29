@@ -45,7 +45,7 @@ message Response {
       JudgementFailed = 11;    // Not used
       InvalidInteraction = 12; // Not used
       InternalError = 13;
-      GroupCancelled = 15;
+      GroupCancelled = 14;
     }
 
     StatusType status = 1;

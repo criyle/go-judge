@@ -34,9 +34,7 @@ const (
 
 	// internal error including: cgroup init failed, container failed, etc
 	StatusInternalError
-
-	// Keep wire value 14 free for IdlenessLimitExceeded.
-	StatusGroupCancelled Status = 15
+	StatusGroupCancelled
 )
 
 var statusToString = []string{
@@ -54,7 +52,7 @@ var statusToString = []string{
 	"Judgement Failed",
 	"Invalid Interaction",
 	"Internal Error",
-	StatusGroupCancelled: "Group Cancelled",
+	"Group Cancelled",
 }
 
 // stringToStatus map string to corresponding Status
@@ -62,7 +60,7 @@ var stringToStatus = make(map[string]Status)
 
 func (s Status) String() string {
 	si := int(s)
-	if si < 0 || si >= len(statusToString) || statusToString[si] == "" {
+	if si < 0 || si >= len(statusToString) {
 		return statusToString[0] // invalid
 	}
 	return statusToString[si]
@@ -79,9 +77,6 @@ func StringToStatus(s string) (Status, error) {
 
 func init() {
 	for i, v := range statusToString {
-		if v == "" {
-			continue
-		}
 		stringToStatus[v] = Status(i)
 	}
 }

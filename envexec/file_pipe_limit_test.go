@@ -239,7 +239,7 @@ func TestLimitedProxyAfterReaderExit(t *testing.T) {
 			}
 			w.Close()
 			tr.Wait()
-			if IsPipeOverflow(ctx) != (len(data) > 2) {
+			if _, overflow := context.Cause(ctx).(*pipeOverflow); overflow != (len(data) > 2) {
 				t.Fatalf("proxy=%v data=%q: %v", proxy, data, context.Cause(ctx))
 			}
 			if got, err := os.ReadFile(pc.buffer.Name()); err != nil || string(got) != "ab" {
@@ -299,7 +299,7 @@ func TestPipeTransferBackpressure(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr.Wait()
-	if !IsPipeOverflow(ctx) {
+	if _, ok := context.Cause(ctx).(*pipeOverflow); !ok {
 		t.Fatal("missing overflow after resuming")
 	}
 }

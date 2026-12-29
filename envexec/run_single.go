@@ -118,8 +118,8 @@ func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, on
 		return result, false
 	}
 	// Some backends terminate a job without delivering a POSIX signal.
-	if p, ok := process.(interface{ KilledByPipeLimit() bool }); ok {
-		return result, result.Status == runner.StatusNonzeroExitStatus && p.KilledByPipeLimit()
+	if p, ok := process.(interface{ TerminatedByContext() bool }); ok {
+		return result, result.Status == runner.StatusNonzeroExitStatus && p.TerminatedByContext()
 	}
 	killed := result.ExitStatus == int(syscall.SIGKILL) &&
 		(result.Status == runner.StatusTimeLimitExceeded || result.Status == runner.StatusSignalled)

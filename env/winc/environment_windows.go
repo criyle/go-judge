@@ -3,7 +3,6 @@ package winc
 import (
 	"context"
 	"crypto/rand"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -193,21 +192,15 @@ func (e *Environment) Execve(ctx context.Context, param envexec.ExecveParam) (pr
 		hJob:     hJob,
 	}
 
-	// Use a per-job exit code to distinguish a cancellation from an
-	// independent exit(1), even if the two race. Keep the public code 1.
-	pipeCode := binary.LittleEndian.Uint32(random) | 0x80000000
+	// A child may still be running after the main process exits. Always
+	// terminate the job, but only attribute the exit to cancellation if
+	// the main process was still running when we requested termination.
 	terminated := make(chan bool, 1)
-	go func() {
-		select {
-		case <-ctx.Done():
-			code := uint32(1)
-			if envexec.IsPipeOverflow(ctx) {
-				code = pipeCode
-			}
-			terminated <- windows.TerminateJobObject(hJob, code) == nil
-		case <-done:
-		}
-	}()
+	stop := context.AfterFunc(ctx, func() {
+		state, err := windows.WaitForSingleObject(procSet.hProcess, 0)
+		killed := windows.TerminateJobObject(hJob, 1) == nil
+		terminated <- killed && err == nil && state == uint32(windows.WAIT_TIMEOUT)
+	})
 
 	// wait for job object to finish
 	go func() {
@@ -216,6 +209,10 @@ func (e *Environment) Execve(ctx context.Context, param envexec.ExecveParam) (pr
 		defer windows.CloseHandle(hJob)
 		defer windows.CloseHandle(ioPort)
 		defer func() {
+			// Join any in-flight cancellation before releasing the handles.
+			if !stop() {
+				procSet.terminated = <-terminated
+			}
 			if procSet.finishedAt == 0 {
 				procSet.finishedAt = time.Since(monotonicStart).Nanoseconds()
 			}
@@ -271,10 +268,6 @@ func (e *Environment) Execve(ctx context.Context, param envexec.ExecveParam) (pr
 		if err := windows.GetExitCodeProcess(windows.Handle(processInfo.Process), &exitCode); err != nil {
 			procSet.result = runner.Result{Status: runner.StatusRunnerError, Error: err.Error()}
 			return
-		}
-		if exitCode == pipeCode && envexec.IsPipeOverflow(ctx) && <-terminated {
-			procSet.pipeKilled = true
-			exitCode = 1
 		}
 		if exitCode != 0 {
 			result.Status = runner.StatusNonzeroExitStatus

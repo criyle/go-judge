@@ -11,7 +11,7 @@ import (
 var _ envexec.Process = &process{}
 
 type process struct {
-	pipeKilled bool
+	terminated bool
 	done       chan struct{}
 	result     envexec.RunnerResult
 	finishedAt int64
@@ -19,8 +19,8 @@ type process struct {
 	hProcess   windows.Handle
 }
 
-// KilledByPipeLimit is queried after Result has waited for completion.
-func (p *process) KilledByPipeLimit() bool { return p.pipeKilled }
+// TerminatedByContext is queried after Result has waited for completion.
+func (p *process) TerminatedByContext() bool { return p.terminated && p.result.ExitStatus == 1 }
 
 func (p *process) Done() <-chan struct{} {
 	return p.done

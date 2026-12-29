@@ -21,6 +21,7 @@ func TestPipeTransferLimit(t *testing.T) {
 		{"disabled", 21, 0, 0, false},
 		{"exact", 32 << 10, 32 << 10, 0, false},
 		{"anonymous overflow", 17, 16, 0, false},
+		{"overflow after idle", pipeBufferSize + 1, pipeBufferSize, pipeBufferSize, false},
 		{"short capture", 1 << 17, 1 << 17, 4, false},
 		{"long capture", 1<<17 + 1, 1 << 17, 1 << 18, false},
 		{"reader closed", 1<<17 + 1, 1 << 17, 0, true},
@@ -44,6 +45,10 @@ func TestPipeTransferLimit(t *testing.T) {
 			}
 			if pc != nil {
 				defer pc.buffer.Close()
+			}
+			// The first write after an idle period must still forward the prefix.
+			if tt.name == "overflow after idle" {
+				time.Sleep(100 * time.Millisecond)
 			}
 			data := bytes.Repeat([]byte{'x'}, tt.size)
 			want := data

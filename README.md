@@ -12,11 +12,13 @@ Fast, Simple, Secure
 
 Download compiled executable `go-judge` for your platform from [Release](https://github.com/criyle/go-judge/releases) and run.
 
-Or, by docker
+You can also run go-judge with Docker.
 
 ```bash
-docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge criyle/go-judge
+docker run -it --rm --privileged --shm-size=256m -p 127.0.0.1:5050:5050 --name=go-judge criyle/go-judge
 ```
+
+This example publishes the port on the host loopback address. The `--privileged` flag enables nested sandboxes and grants broad host privileges. For remote access, restrict client addresses, enable `-auth-token` and use an encrypted connection.
 
 ### REST API
 
@@ -80,9 +82,9 @@ Server:
 
 Sandbox:
 
-- The default concurrency equal to number of CPU, Can be specified with `-parallelism` flag.
+- Parallelism defaults to the CPU count. Set `-parallelism` to a positive integer. If you specify `-cpuset`, the number of CPU sets determines parallelism and `-parallelism` is ignored.
 - `-mount-conf` specifies detailed mount configuration, please refer [File System Mount](https://docs.goj.ac/mount) as a reference (Linux only)
-- `-file-timeout` specifies maximum TTL for file created in file store （e.g. `30m`)
+- `-file-timeout` is disabled by default. With `-file-timeout 30m`, the next cleanup after 30 minutes of inactivity removes the cached file. Reading or registering the file again restarts the timer.
 - The default file store is in memory(`/dev/shm/`), local cache can be specified with `-dir` flag.
 - `-output-limit` specifies size limit of POSIX rlimit of output (default 256MiB)
 - `-copy-out-limit` specifies the default file copy out max (default 256MiB)
@@ -109,7 +111,7 @@ Download `go-judge-shell` from [Release](https://github.com/criyle/go-judge/rele
   - Or, CopyOut file is not existed after program exited
 - Non Zero Exit Status: Program exited with non 0 status code within time & memory limits
 - Signalled: Program exited with signal (e.g. `SIGSEGV`)
-- Dangerous Syscall: Program denied by the default seccomp filter
+- Dangerous Syscall: The program attempted a syscall denied by seccomp. Linux uses the built-in filter by default.
 - Internal Error:
   - Program is not exist
   - Or, container create not successful (e.g. not privileged docker)

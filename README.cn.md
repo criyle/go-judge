@@ -12,11 +12,13 @@
 
 下载对应平台预编译二进制文件 `go-judge` [Release](https://github.com/criyle/go-judge/releases) 并在终端开启
 
-或者使用 docker
+也可以使用 Docker 运行。
 
 ```bash
-docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge criyle/go-judge
+docker run -it --rm --privileged --shm-size=256m -p 127.0.0.1:5050:5050 --name=go-judge criyle/go-judge
 ```
+
+此示例将端口发布到宿主机的回环地址。`--privileged` 用于嵌套沙箱，会授予容器较高的宿主机权限。如需远程访问，请限制来源地址，启用 `-auth-token` 鉴权并使用加密连接。
 
 ### REST API 接口
 
@@ -80,9 +82,9 @@ docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge cr
 
 沙箱相关:
 
-- 默认同时运行任务数为和 CPU 数量相同，使用 `-parallelism` 指定
+- 默认并行数为 CPU 数量。`-parallelism` 必须为正数。指定 `-cpuset` 时，并行数由 CPU 集合的数量决定，忽略 `-parallelism`。
 - 使用 `-mount-conf` 指定沙箱文件系统挂载细节，详细请参见 [文件系统挂载](https://docs.goj.ac/cn/mount) (仅 Linux)
-- 使用 `-file-timeout` 指定文件存储文件最大时间。超出时间的文件将会删除。（例如指定 `30m` 时，缓存文件将在创建后 30 分钟删除）
+- `-file-timeout` 默认关闭。设为 `30m` 时，缓存文件在连续 30 分钟未被访问后，下一次定期清理时删除。读取或重新登记文件会重新计时。
 - 默认文件存储在共享内存文件系统中（`/dev/shm/`），可以使用 `-dir` 指定另外的本地目录为文件存储
 - 默认最大输出限制为 `256MiB`，使用 `-output-limit` 指定 POSIX rlimit 的输出限制
 - 默认最大 `copyOut` 文件大小为 `256MiB` ，使用 `-copy-out-limit` 指定
@@ -113,7 +115,7 @@ docker run -it --rm --privileged --shm-size=256m -p 5050:5050 --name=go-judge cr
   - 或者 `copyOut` 指定文件不存在
 - Non Zero Exit Status: 程序用非 0 返回值退出
 - Signalled: 程序收到结束信号而退出（例如 `SIGSEGV`）
-- Dangerous Syscall: 程序被 `seccomp` 过滤器结束（默认不启用）
+- Dangerous Syscall: 程序调用了被 seccomp 过滤器拒绝的系统调用。Linux 默认启用内置过滤器。
 - Internal Error:
   - 指定程序路径不存在
   - 或者容器创建失败（比如使用非特权 docker）

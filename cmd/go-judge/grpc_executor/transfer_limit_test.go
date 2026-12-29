@@ -36,6 +36,23 @@ func TestPipeTransferLimit(t *testing.T) {
 	check(model.ConvertRequest(convertPBStreamRequest(rpc), nil))
 }
 
+func TestDisableZeroCopyWithoutTransferLimit(t *testing.T) {
+	for _, disable := range []bool{false, true} {
+		pipe := pb.Request_PipeMap_builder{
+			Out:   pb.Request_PipeMap_PipeIndex_builder{Index: 1}.Build(),
+			Proxy: true, DisableZeroCopy: disable,
+		}.Build()
+		req := pb.Request_builder{Cmd: []*pb.Request_CmdType{{}, {}}, PipeMapping: []*pb.Request_PipeMap{pipe}}.Build()
+		got, err := convertPBRequest(req, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := got.PipeMapping[0]; !p.Proxy || p.DisableZeroCopy != disable || p.TransferLimit != 0 {
+			t.Fatalf("disableZeroCopy=%t: got %+v", disable, p)
+		}
+	}
+}
+
 type transferLimitStream struct {
 	pb.Executor_ExecStreamServer
 	req *pb.Request

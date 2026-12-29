@@ -118,13 +118,22 @@ func TestPipeTransferSetupFailure(t *testing.T) {
 }
 
 func TestPipeTransferCaptureFailure(t *testing.T) {
+	t.Run("unlimited", func(t *testing.T) {
+		testCaptureFailure(t, Pipe{Proxy: true, DisableZeroCopy: true})
+	})
+	t.Run("limited", func(t *testing.T) {
+		testCaptureFailure(t, Pipe{TransferLimit: 1 << 20})
+	})
+}
+
+func testCaptureFailure(t *testing.T, p Pipe) {
 	path := t.TempDir() + "/capture"
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	data := bytes.Repeat([]byte("message"), 1<<15)
 	var tr pipeTransfers
-	p := Pipe{Name: "capture", Limit: 256, TransferLimit: Size(len(data))}
+	p.Name, p.Limit = "capture", 256
 	r, w, pc, err := tr.connect(0, p, func() (*os.File, error) {
 		return os.Open(path) // read-only, writes must fail
 	})

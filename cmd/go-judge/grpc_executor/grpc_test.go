@@ -1,10 +1,14 @@
 package grpcexecutor
 
 import (
+	"os"
 	"testing"
 
 	"github.com/criyle/go-judge/envexec"
+	"github.com/criyle/go-judge/filestore"
 	"github.com/criyle/go-judge/pb"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestConvertPBFileErrorType(t *testing.T) {
@@ -33,4 +37,27 @@ func TestConvertPBFileErrorType(t *testing.T) {
 			}
 		})
 	}
+}
+
+type readOnlyStore struct{ filestore.FileStore }
+
+func (s readOnlyStore) New() (*os.File, error) {
+	f, err := s.FileStore.New()
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	return os.Open(f.Name())
+}
+
+func TestFileAddWriteFailure(t *testing.T) {
+	dir := t.TempDir()
+	server := &execServer{fs: readOnlyStore{filestore.NewFileLocalStore(dir)}}
+	_, err := server.FileAdd(t.Context(), pb.FileContent_builder{Name: "test", Content: []byte("data")}.Build())
+	if status.Code(err) != codes.Internal {
+		t.Fatalf("expected Internal, got %v", err)
+	}
+	assertStoreDirEmpty(t, dir)
 }

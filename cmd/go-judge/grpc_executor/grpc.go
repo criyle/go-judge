@@ -112,14 +112,14 @@ func (e *execServer) FileAdd(c context.Context, fc *pb.FileContent) (*pb.FileID,
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	defer f.Close()
 	defer func() {
+		f.Close()
 		if err != nil {
 			os.Remove(f.Name())
 		}
 	}()
 
-	if _, err := f.Write(fc.GetContent()); err != nil {
+	if _, err = f.Write(fc.GetContent()); err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 	fid, err := e.fs.Add(fc.GetName(), f.Name())

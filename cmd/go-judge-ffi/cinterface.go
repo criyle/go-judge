@@ -187,14 +187,14 @@ func FileAdd(content *C.char, contentLen C.int, name *C.char) *C.char {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
 	defer func() {
+		f.Close()
 		if err != nil {
 			os.Remove(f.Name())
 		}
 	}()
 
-	if _, err := f.Write(sContent); err != nil {
+	if _, err = f.Write(sContent); err != nil {
 		return nil
 	}
 	id, err := fs.Add(C.GoString(name), f.Name())

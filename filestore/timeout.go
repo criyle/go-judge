@@ -23,6 +23,7 @@ type Timeout struct {
 	idToIndex map[string]int
 	done      chan struct{}
 	closeOnce sync.Once
+	closeErr  error
 	wg        sync.WaitGroup
 }
 
@@ -99,18 +100,19 @@ func (t *Timeout) Pop() any {
 }
 
 func (t *Timeout) Add(name, path string) (string, error) {
-	// try add to file store underlying
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
 	id, err := t.FileStore.Add(name, path)
 	if err != nil {
 		return "", err
 	}
-
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	f := timeoutFile{id, time.Now()}
-	heap.Push(t, f)
-
+	if i, ok := t.idToIndex[id]; ok {
+		t.files[i].time = time.Now()
+		heap.Fix(t, i)
+	} else {
+		heap.Push(t, timeoutFile{id, time.Now()})
+	}
 	return id, nil
 }
 
@@ -152,6 +154,7 @@ func (t *Timeout) Close() error {
 	t.closeOnce.Do(func() {
 		close(t.done)
 		t.wg.Wait()
+		t.closeErr = t.FileStore.Close()
 	})
-	return t.FileStore.Close()
+	return t.closeErr
 }

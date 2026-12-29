@@ -60,9 +60,7 @@ func (e *execServer) Exec(ctx context.Context, req *pb.Request) (*pb.Response, e
 	if rt.Error != nil {
 		rt.Discard()
 		code := codes.Internal
-		if errors.Is(rt.Error, worker.ErrInvalidRequest) {
-			code = codes.InvalidArgument
-		} else if errors.Is(rt.Error, worker.ErrFileNotFound) {
+		if errors.Is(rt.Error, worker.ErrFileNotFound) {
 			code = codes.NotFound
 		}
 		return nil, status.Error(code, rt.Error.Error())
@@ -223,6 +221,9 @@ func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, e
 	}
 	for i, p := range r.GetPipeMapping() {
 		req.PipeMapping[i] = convertPBPipeMap(p)
+		if err := model.ValidateTransferLimit(req.PipeMapping[i], i, len(req.Cmd)); err != nil {
+			return nil, err
+		}
 	}
 	return req, nil
 }

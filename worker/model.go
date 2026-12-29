@@ -52,26 +52,6 @@ type Request struct {
 	PipeMapping []PipeMap
 }
 
-func (r *Request) validateTransferLimits() error {
-	for i, p := range r.PipeMapping {
-		if p.TransferLimit == 0 {
-			continue
-		}
-		if len(r.Cmd) < 2 {
-			return fmt.Errorf("%w: pipeMapping[%d] transferLimit requires at least two commands", ErrInvalidRequest, i)
-		}
-		if p.In == p.Out {
-			return fmt.Errorf("%w: pipeMapping[%d] requires distinct endpoints", ErrInvalidRequest, i)
-		}
-		for _, end := range [...]PipeIndex{p.In, p.Out} {
-			if end.Index < 0 || end.Index >= len(r.Cmd) || end.Fd < 0 {
-				return fmt.Errorf("%w: pipeMapping[%d] invalid endpoint %d/%d", ErrInvalidRequest, i, end.Index, end.Fd)
-			}
-		}
-	}
-	return nil
-}
-
 // Result defines single command response
 type Result struct {
 	Status     envexec.Status

@@ -214,6 +214,26 @@ func ConvertResponse(r worker.Response, mmap bool) (Response, error) {
 	return ret, nil
 }
 
+// ErrInvalidPipeMapping distinguishes invalid pipe configuration from unrelated
+// stream conversion failures, which retain their existing transport status.
+var ErrInvalidPipeMapping = errors.New("invalid pipe mapping")
+
+// ValidateTransferLimit checks positive limits at the request boundary.
+func ValidateTransferLimit(p worker.PipeMap, i, commands int) error {
+	if p.TransferLimit == 0 {
+		return nil
+	}
+	if commands < 2 || p.In == p.Out {
+		return fmt.Errorf("%w: pipeMapping[%d] transferLimit requires two commands and distinct endpoints", ErrInvalidPipeMapping, i)
+	}
+	for _, end := range [...]worker.PipeIndex{p.In, p.Out} {
+		if end.Index < 0 || end.Index >= commands || end.Fd < 0 {
+			return fmt.Errorf("%w: pipeMapping[%d] endpoint %d/%d", ErrInvalidPipeMapping, i, end.Index, end.Fd)
+		}
+	}
+	return nil
+}
+
 // ConvertRequest converts json request into worker request
 func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 	req := &worker.Request{
@@ -230,6 +250,9 @@ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 	}
 	for i := range r.PipeMapping {
 		req.PipeMapping[i] = convertPipe(r.PipeMapping[i])
+		if err := ValidateTransferLimit(req.PipeMapping[i], i, len(req.Cmd)); err != nil {
+			return nil, err
+		}
 	}
 	return req, nil
 }

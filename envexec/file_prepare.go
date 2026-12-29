@@ -390,6 +390,9 @@ func countFd(r *Group) ([]int, error) {
 			if p.Index < 0 || p.Index >= len(r.Cmd) {
 				return nil, fmt.Errorf("pipe: index out of range %v", p.Index)
 			}
+			if p.Fd < 0 {
+				return nil, fmt.Errorf("pipe: negative fd %d", p.Fd)
+			}
 			if p.Fd < len(r.Cmd[p.Index].Files) && r.Cmd[p.Index].Files[p.Fd] != nil {
 				return nil, fmt.Errorf("pipe: fd already occupied %v %v", p.Index, p.Fd)
 			}

@@ -65,9 +65,7 @@ func (c *cmdHandle) handleRun(w http.ResponseWriter, request *http.Request) {
 	if rt.Error != nil {
 		rt.Discard()
 		statusCode := http.StatusInternalServerError
-		if errors.Is(rt.Error, worker.ErrInvalidRequest) {
-			statusCode = http.StatusBadRequest
-		} else if errors.Is(rt.Error, worker.ErrFileNotFound) {
+		if errors.Is(rt.Error, worker.ErrFileNotFound) {
 			statusCode = http.StatusNotFound
 		}
 		writeJSON(w, statusCode, rt.Error.Error())

@@ -10,26 +10,11 @@ import (
 	"github.com/criyle/go-judge/filestore"
 )
 
-func TestRejectInvalidTransferLimits(t *testing.T) {
-	for _, tc := range []struct {
-		commands int
-		in, out  PipeIndex
-	}{
-		{1, PipeIndex{Fd: 1}, PipeIndex{}},
-		{2, PipeIndex{Index: 1}, PipeIndex{Index: 1}},
-		{2, PipeIndex{Index: -1}, PipeIndex{}},
-		{2, PipeIndex{}, PipeIndex{Index: 2}},
-		{2, PipeIndex{Fd: -1}, PipeIndex{}},
-	} {
-		req := &Request{RequestID: "test", Cmd: make([]Cmd, tc.commands), PipeMapping: []PipeMap{{In: tc.in, Out: tc.out, TransferLimit: 1}}}
-		res := (&worker{}).workDoCmd(t.Context(), req, "")
-		if !errors.Is(res.Error, ErrInvalidRequest) || !strings.Contains(res.Error.Error(), "pipeMapping[0]") || res.RequestID != req.RequestID {
-			t.Fatalf("%+v: unexpected response %+v", tc, res)
-		}
-		req.PipeMapping[0].TransferLimit = 0
-		if err := req.validateTransferLimits(); err != nil {
-			t.Fatalf("unlimited mapping validation changed: %v", err)
-		}
+func TestSingleCommandRejectsTransferLimit(t *testing.T) {
+	req := &Request{RequestID: "test", Cmd: []Cmd{{}}, PipeMapping: []PipeMap{{TransferLimit: 1}}}
+	res := (&worker{}).workDoCmd(t.Context(), req, "")
+	if res.Error == nil || !strings.Contains(res.Error.Error(), "pipeMapping[0]") || res.RequestID != req.RequestID {
+		t.Fatalf("unexpected response %+v", res)
 	}
 }
 

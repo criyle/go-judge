@@ -16,8 +16,6 @@ import (
 const maxWaiting = 512
 
 var (
-	// ErrInvalidRequest indicates a malformed execution request.
-	ErrInvalidRequest = errors.New("invalid request")
 	// ErrNotStarted indicates that Submit was called before Start.
 	ErrNotStarted = errors.New("worker is not started")
 	// ErrShuttingDown indicates that the worker has begun shutting down.
@@ -243,10 +241,8 @@ func (w *worker) workDoCmd(ctx context.Context, req *Request, cpuset string) Res
 	defer w.running.Add(-1)
 
 	var rt Response
-	if err := req.validateTransferLimits(); err != nil {
-		rt.Error = err
-	} else if len(req.Cmd) == 1 {
-		rt = w.workDoSingle(ctx, req.Cmd[0], cpuset)
+	if len(req.Cmd) == 1 {
+		rt = w.workDoSingle(ctx, req, cpuset)
 	} else {
 		rt = w.workDoGroup(ctx, req.Cmd, req.PipeMapping, cpuset)
 	}
@@ -258,7 +254,14 @@ func (w *worker) workDoCmd(ctx context.Context, req *Request, cpuset string) Res
 	return rt
 }
 
-func (w *worker) workDoSingle(ctx context.Context, rc Cmd, cpuset string) (rt Response) {
+func (w *worker) workDoSingle(ctx context.Context, req *Request, cpuset string) (rt Response) {
+	// Direct callers bypass request conversion and single commands ignore mappings.
+	for i, p := range req.PipeMapping {
+		if p.TransferLimit > 0 {
+			return Response{Error: fmt.Errorf("pipeMapping[%d] transferLimit requires multiple commands", i)}
+		}
+	}
+	rc := req.Cmd[0]
 	c, err := w.prepareCmd(rc, make(map[string]bool), cpuset)
 	if err != nil {
 		rt.Error = err

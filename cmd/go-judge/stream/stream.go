@@ -196,6 +196,9 @@ func sendLoop(ctx context.Context, s Stream, outCh <-chan *OutputResponse, rtCh 
 			result = &rt
 			rtCh = nil
 			close(done)
+			if errors.Is(rt.Error, worker.ErrInvalidRequest) {
+				return result, rt.Error
+			}
 		}
 	}
 	return result, nil

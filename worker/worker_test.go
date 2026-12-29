@@ -23,11 +23,11 @@ func TestRejectInvalidTransferLimits(t *testing.T) {
 	} {
 		req := &Request{RequestID: "test", Cmd: make([]Cmd, tc.commands), PipeMapping: []PipeMap{{In: tc.in, Out: tc.out, TransferLimit: 1}}}
 		res := (&worker{}).workDoCmd(t.Context(), req, "")
-		if res.Error == nil || !strings.Contains(res.Error.Error(), "pipeMapping[0]") || res.RequestID != req.RequestID {
+		if !errors.Is(res.Error, ErrInvalidRequest) || !strings.Contains(res.Error.Error(), "pipeMapping[0]") || res.RequestID != req.RequestID {
 			t.Fatalf("%+v: unexpected response %+v", tc, res)
 		}
 		req.PipeMapping[0].TransferLimit = 0
-		if err := req.ValidateTransferLimits(); err != nil {
+		if err := req.validateTransferLimits(); err != nil {
 			t.Fatalf("unlimited mapping validation changed: %v", err)
 		}
 	}

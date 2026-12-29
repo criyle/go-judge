@@ -3,12 +3,15 @@ package grpcexecutor
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"testing"
 
 	"github.com/criyle/go-judge/cmd/go-judge/model"
+	"github.com/criyle/go-judge/env/pool"
 	"github.com/criyle/go-judge/envexec"
 	"github.com/criyle/go-judge/pb"
 	"github.com/criyle/go-judge/worker"
+	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -32,11 +35,7 @@ func TestPipeTransferLimit(t *testing.T) {
 	}.Build()
 	rpc := pb.Request_builder{Cmd: []*pb.Request_CmdType{{}, {}}, PipeMapping: []*pb.Request_PipeMap{p}}.Build()
 	check(convertPBRequest(rpc, nil))
-	r, err := convertPBStreamRequest(rpc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check(model.ConvertRequest(r, nil))
+	check(model.ConvertRequest(convertPBStreamRequest(rpc), nil))
 }
 
 type transferLimitStream struct {
@@ -47,11 +46,19 @@ type transferLimitStream struct {
 func (s *transferLimitStream) Context() context.Context { return context.Background() }
 
 func (s *transferLimitStream) Recv() (*pb.StreamRequest, error) {
-	return pb.StreamRequest_builder{ExecRequest: s.req}.Build(), nil
+	if s.req == nil {
+		return nil, io.EOF
+	}
+	req := s.req
+	s.req = nil
+	return pb.StreamRequest_builder{ExecRequest: req}.Build(), nil
 }
 
 func TestInvalidTransferLimit(t *testing.T) {
-	server := &execServer{}
+	w := worker.New(worker.Config{Parallelism: 1, EnvironmentPool: pool.NewPool(nil)})
+	w.Start()
+	t.Cleanup(w.Shutdown)
+	server := &execServer{worker: w, logger: zap.NewNop()}
 	pipe := pb.Request_PipeMap_builder{TransferLimit: 1, In: pb.Request_PipeMap_PipeIndex_builder{Fd: 1}.Build()}.Build()
 	req := pb.Request_builder{Cmd: []*pb.Request_CmdType{{}}, PipeMapping: []*pb.Request_PipeMap{pipe}}.Build()
 	check := func() {

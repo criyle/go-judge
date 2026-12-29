@@ -231,9 +231,6 @@ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 	for i := range r.PipeMapping {
 		req.PipeMapping[i] = convertPipe(r.PipeMapping[i])
 	}
-	if err := req.ValidateTransferLimits(); err != nil {
-		return nil, err
-	}
 	return req, nil
 }
 

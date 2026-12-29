@@ -14,8 +14,7 @@ import (
 var _ stream.Stream = &streamWrapper{}
 
 type streamWrapper struct {
-	es              pb.Executor_ExecStreamServer
-	invalidArgument bool
+	es pb.Executor_ExecStreamServer
 }
 
 func (sw *streamWrapper) Send(r stream.Response) error {
@@ -40,13 +39,7 @@ func (sw *streamWrapper) Recv() (*stream.Request, error) {
 	}
 	switch req.WhichRequest() {
 	case pb.StreamRequest_ExecRequest_case:
-		r, err := convertPBStreamRequest(req.GetExecRequest())
-		if err != nil {
-			// Classify only invalid pipe mappings. Other stream errors keep their existing status.
-			sw.invalidArgument = true
-			return nil, err
-		}
-		return &stream.Request{Request: r}, nil
+		return &stream.Request{Request: convertPBStreamRequest(req.GetExecRequest())}, nil
 	case pb.StreamRequest_ExecInput_case:
 		return &stream.Request{Input: &stream.InputRequest{
 			Index:   int(req.GetExecInput().GetIndex()),
@@ -68,7 +61,7 @@ func (sw *streamWrapper) Recv() (*stream.Request, error) {
 	return nil, errors.ErrUnsupported
 }
 
-func convertPBStreamRequest(req *pb.Request) (*model.Request, error) {
+func convertPBStreamRequest(req *pb.Request) *model.Request {
 	ret := &model.Request{
 		RequestID: req.GetRequestID(),
 	}
@@ -94,12 +87,7 @@ func convertPBStreamRequest(req *pb.Request) (*model.Request, error) {
 			CopyOutDir:        cmd.GetCopyOutDir(),
 		})
 	}
-	for i, p := range req.GetPipeMapping() {
-		if p.GetTransferLimit() > 0 {
-			if err := worker.ValidateTransferLimit(convertPBPipeMap(p), i, len(ret.Cmd)); err != nil {
-				return nil, err
-			}
-		}
+	for _, p := range req.GetPipeMapping() {
 		ret.PipeMapping = append(ret.PipeMapping, model.PipeMap{
 			In:              convertPBStreamPipeIndex(p.GetIn()),
 			Out:             convertPBStreamPipeIndex(p.GetOut()),
@@ -110,7 +98,7 @@ func convertPBStreamRequest(req *pb.Request) (*model.Request, error) {
 			DisableZeroCopy: p.GetDisableZeroCopy(),
 		})
 	}
-	return ret, nil
+	return ret
 }
 
 func convertPBStreamPipeIndex(pi *pb.Request_PipeMap_PipeIndex) model.PipeIndex {
@@ -183,7 +171,7 @@ func (e *execServer) ExecStream(es pb.Executor_ExecStreamServer) error {
 		if cause := es.Context().Err(); cause != nil {
 			return status.FromContextError(cause).Err()
 		}
-		if w.invalidArgument {
+		if errors.Is(err, worker.ErrInvalidRequest) {
 			return status.Error(codes.InvalidArgument, err.Error())
 		}
 		return status.Error(codes.Internal, err.Error())

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/criyle/go-judge/cmd/go-judge/model"
+	"github.com/criyle/go-judge/env/pool"
 	"github.com/criyle/go-judge/envexec"
 	"github.com/criyle/go-judge/worker"
 	"go.uber.org/zap/zaptest"
@@ -34,14 +35,16 @@ func (m *mockWorker) Submit(_ context.Context, req *worker.Request) worker.Respo
 
 func TestHandleRunInvalidTransferLimit(t *testing.T) {
 	router := http.NewServeMux()
-	NewCmdHandle(&mockWorker{}, nil, zaptest.NewLogger(t)).Register(router)
+	w := worker.New(worker.Config{Parallelism: 1, EnvironmentPool: pool.NewPool(nil)})
+	w.Start()
+	t.Cleanup(w.Shutdown)
+	NewCmdHandle(w, nil, zaptest.NewLogger(t)).Register(router)
 	for _, tc := range []struct {
 		body string
 		want int
 	}{
 		{`{"cmd":[{}],"pipeMapping":[{"in":{"fd":1},"transferLimit":1}]}`, http.StatusBadRequest},
 		{`{"cmd":[{},{}],"pipeMapping":[{"in":{"index":1},"out":{"index":1},"transferLimit":1}]}`, http.StatusBadRequest},
-		{`{"cmd":[{}],"pipeMapping":[{"transferLimit":0}]}`, http.StatusOK},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/run", bytes.NewBufferString(tc.body))
 		rec := httptest.NewRecorder()

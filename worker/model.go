@@ -52,33 +52,21 @@ type Request struct {
 	PipeMapping []PipeMap
 }
 
-// ValidateTransferLimits also covers callers that submit directly to the worker.
-func (r *Request) ValidateTransferLimits() error {
-	for i := range r.PipeMapping {
-		if r.PipeMapping[i].TransferLimit == 0 {
+func (r *Request) validateTransferLimits() error {
+	for i, p := range r.PipeMapping {
+		if p.TransferLimit == 0 {
 			continue
 		}
-		if err := ValidateTransferLimit(r.PipeMapping[i], i, len(r.Cmd)); err != nil {
-			return err
+		if len(r.Cmd) < 2 {
+			return fmt.Errorf("%w: pipeMapping[%d] transferLimit requires at least two commands", ErrInvalidRequest, i)
 		}
-	}
-	return nil
-}
-
-// ValidateTransferLimit checks whether a mapping can enforce its byte limit.
-func ValidateTransferLimit(p PipeMap, index, commands int) error {
-	if p.TransferLimit == 0 {
-		return nil
-	}
-	if commands < 2 {
-		return fmt.Errorf("invalid transferLimit: pipeMapping[%d] requires at least two commands", index)
-	}
-	if p.In == p.Out {
-		return fmt.Errorf("invalid transferLimit: pipeMapping[%d] requires distinct endpoints", index)
-	}
-	for _, end := range [...]PipeIndex{p.In, p.Out} {
-		if end.Index < 0 || end.Index >= commands || end.Fd < 0 {
-			return fmt.Errorf("invalid transferLimit: pipeMapping[%d] invalid endpoint %d/%d", index, end.Index, end.Fd)
+		if p.In == p.Out {
+			return fmt.Errorf("%w: pipeMapping[%d] requires distinct endpoints", ErrInvalidRequest, i)
+		}
+		for _, end := range [...]PipeIndex{p.In, p.Out} {
+			if end.Index < 0 || end.Index >= len(r.Cmd) || end.Fd < 0 {
+				return fmt.Errorf("%w: pipeMapping[%d] invalid endpoint %d/%d", ErrInvalidRequest, i, end.Index, end.Fd)
+			}
 		}
 	}
 	return nil

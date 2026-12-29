@@ -101,7 +101,7 @@ When `/version` reports `pipeTransferLimit: true`, each `pipeMapping` entry in `
 
 A positive limit counts bytes read from the writer by the proxy, including bytes read after the receiver exits. This applies even with `proxy: false`. The proxy keeps draining until EOF or overflow, so a reader exiting does not by itself cause the writer to see `EPIPE`. For example, with a limit of 2 and `max: 8`, writing `abc` exceeds the limit and the trace contains `ab`, even if the receiver reads only `a`. Delivery of the entire allowed prefix is not guaranteed once cancellation begins.
 
-On Linux, a stalled write also checks the upstream pipe for excess bytes. A slow reader alone never triggers overflow. On other platforms detection can be delayed until the write resumes or the receiver exits.
+Bytes still queued upstream do not count. If forwarding blocks, the proxy can detect further output only after the write resumes or the receiver exits. An independent time limit may fire first.
 
 With `"transferLimit": 65536`, exactly 65536 bytes are allowed. Detecting byte 65537 stops forwarding and cancels the group. The writer (`in.index`) receives `Output Limit Exceeded`. Only pipe overflows use a negative `exitOrder`: `-(i+1)` identifies zero-based mapping `i` (`-1` for the first mapping). A peer killed by this cancellation receives `Group Cancelled`. Other results retain their 1-based completion order or zero if unknown.
 

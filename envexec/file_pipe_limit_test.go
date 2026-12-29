@@ -263,3 +263,80 @@ func TestPipeOverflowAfterIndependentKill(t *testing.T) {
 		t.Fatal("independent kill was relabelled as group cancellation")
 	}
 }
+
+// A byte in the upstream queue does not count until the proxy reads it.
+func TestPipeTransferBackpressure(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	tr := pipeTransfers{cancel: cancel}
+	src, in := io.Pipe()
+	out, dst := io.Pipe()
+	defer in.Close()
+	defer out.Close()
+	tr.Go(func() {
+		defer src.Close()
+		defer dst.Close()
+		tr.forward(1, Pipe{TransferLimit: 2}, src, dst, nil)
+	})
+	// This synchronous write returns once the proxy has read both bytes.
+	if _, err := in.Write([]byte("ab")); err != nil {
+		t.Fatal(err)
+	}
+	extra := make(chan error, 1)
+	go func() { _, err := in.Write([]byte("c")); extra <- err }()
+	select {
+	case <-ctx.Done():
+		t.Fatal("cancelled before reading overflow byte")
+	case err := <-extra:
+		t.Fatalf("read past stalled write: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	got, err := io.ReadAll(out)
+	if err != nil || string(got) != "ab" {
+		t.Fatalf("forwarded %q: %v", got, err)
+	}
+	if err := <-extra; err != nil {
+		t.Fatal(err)
+	}
+	tr.Wait()
+	if !IsPipeOverflow(ctx) {
+		t.Fatal("missing overflow after resuming")
+	}
+}
+
+func TestPipeSlowReaderResumes(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	tr := pipeTransfers{cancel: cancel}
+	data := bytes.Repeat([]byte("abcd"), 1<<19)
+	r, w, _, err := tr.connect(0, Pipe{Out: PipeIndex{Index: 1}, TransferLimit: Size(len(data))}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.Write(data)
+		w.Close()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("writer did not block: %v", err)
+	case <-ctx.Done():
+		t.Fatal(context.Cause(ctx))
+	case <-time.After(350 * time.Millisecond):
+	}
+	got, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	tr.Wait()
+	if !bytes.Equal(got, data) || ctx.Err() != nil {
+		t.Fatalf("received %d bytes, cause %v", len(got), context.Cause(ctx))
+	}
+}

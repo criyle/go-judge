@@ -1,10 +1,8 @@
 package envexec
 
 import (
-	"errors"
 	"os"
 	"sync"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -35,47 +33,6 @@ func pipeOverflowTime() int64 {
 		return 0
 	}
 	return ts.Nano()
-}
-
-// pipeQueuedBytes holds the original descriptor without switching it to blocking mode.
-func pipeQueuedBytes(src *os.File) (Size, error) {
-	raw, err := src.SyscallConn()
-	if err != nil {
-		return 0, err
-	}
-	var n int
-	var queryErr error
-	if err := raw.Control(func(fd uintptr) {
-		n, queryErr = unix.IoctlGetInt(int(fd), unix.TIOCINQ)
-	}); err != nil {
-		return 0, err
-	}
-	return Size(n), queryErr
-}
-
-// Reuse the deadline across successful writes. Only a timeout needs to
-// rearm it, so fast exchanges don't touch a timer on every message.
-func armPipeCheck(dst *os.File) {
-	const interval = 50 * time.Millisecond
-	// Non-pollable descriptors fall back to counting on read.
-	_ = dst.SetWriteDeadline(time.Now().Add(interval))
-}
-
-// A timeout just prompts a check. Retry the unwritten suffix unless the
-// queue proves overflow. In that case drain it through the normal counting
-// loop so the transcript still includes the allowed prefix.
-func writeLimited(dst, src *os.File, data []byte, remaining Size) bool {
-	for {
-		n, err := dst.Write(data)
-		if !errors.Is(err, os.ErrDeadlineExceeded) {
-			return err == nil
-		}
-		data = data[n:]
-		if queued, err := pipeQueuedBytes(src); err == nil && queued > remaining {
-			return false
-		}
-		armPipeCheck(dst)
-	}
 }
 
 func (*pipeTransfers) pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {

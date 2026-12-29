@@ -27,13 +27,14 @@ func TestPipeTransferLimit(t *testing.T) {
 		{"reader closed", 1<<17 + 1, 1 << 17, 0, true},
 		{"large limit", 12, ^Size(0), 0, false},
 		{"large capture", 1, 8, ^Size(0), false},
+		{"large proxy capture", 1, 0, ^Size(0), false},
 		{"large limits", 1, ^Size(0), ^Size(0), false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(t.Context())
 			defer cancel(nil)
 			tr := pipeTransfers{cancel: cancel}
-			p := Pipe{TransferLimit: tt.limit, Limit: tt.capture, Proxy: tt.closeReader}
+			p := Pipe{TransferLimit: tt.limit, Limit: tt.capture, Proxy: tt.closeReader || tt.capture != 0 && tt.limit == 0}
 			if tt.capture != 0 {
 				p.Name = "capture"
 			}

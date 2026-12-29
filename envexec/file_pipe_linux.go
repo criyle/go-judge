@@ -81,18 +81,14 @@ func (*pipeTransfers) pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buf
 			sideFd := int(buffer.Fd())
 			discardFd := int(getDevNull().Fd())
 
-			limit := int(p.Limit)
-			totalProcessed := 0
+			remaining := p.Limit
 			dstBroken := false
 
 			for {
 				// Determine chunk size (Standard Linux pipe capacity is 64KB)
 				chunk := 64 * 1024
-				if name != "" && totalProcessed < limit {
-					remaining := limit - totalProcessed
-					if chunk > remaining {
-						chunk = remaining
-					}
+				if name != "" && remaining > 0 {
+					chunk = int(min(Size(chunk), remaining))
 					if !dstBroken {
 						n, err := unix.Tee(srcFd, dstFd, chunk, 0)
 						if err != nil {
@@ -104,7 +100,7 @@ func (*pipeTransfers) pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buf
 							if err != nil {
 								name = "" // Storage failed, stop future tee attempts
 							}
-							totalProcessed += int(n)
+							remaining -= Size(n)
 							continue
 						} else {
 							break // n == 0 (EOF)
@@ -118,7 +114,7 @@ func (*pipeTransfers) pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buf
 							}
 							continue
 						}
-						totalProcessed += int(n)
+						remaining -= Size(n)
 						continue
 					}
 				}

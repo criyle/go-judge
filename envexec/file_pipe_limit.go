@@ -2,7 +2,6 @@ package envexec
 
 import (
 	"io"
-	"math"
 	"os"
 )
 
@@ -16,7 +15,6 @@ func (t *pipeTransfers) pipeProxy(index int, p Pipe, src, dst, buffer *os.File) 
 	var pc *pipeCollector
 	if buffer != nil {
 		done = make(chan struct{})
-		p.Limit = min(p.Limit, math.MaxInt64)
 		pc = &pipeCollector{
 			done: done, buffer: buffer, name: p.Name,
 			limit: p.Limit, storage: true, captureErr: &captureErr,

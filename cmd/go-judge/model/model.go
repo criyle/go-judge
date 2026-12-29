@@ -73,7 +73,7 @@ type PipeMap struct {
 	In              PipeIndex `json:"in"`
 	Out             PipeIndex `json:"out"`
 	Name            string    `json:"name"`
-	Max             int64     `json:"max"`
+	Max             uint64     `json:"max"`
 	Proxy           bool      `json:"proxy"`
 	DisableZeroCopy bool      `json:"disableZeroCopy"`
 	TransferLimit   uint64    `json:"transferLimit,omitempty"`

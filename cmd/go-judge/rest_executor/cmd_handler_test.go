@@ -32,13 +32,15 @@ func (m *mockWorker) Submit(_ context.Context, req *worker.Request) worker.Respo
 	return worker.Response{RequestID: req.RequestID, Results: []worker.Result{m.Result}, Error: m.Error}
 }
 
-func TestHandleRunInvalidTransferLimit(t *testing.T) {
+func TestHandleRunPipeLimits(t *testing.T) {
 	router := http.NewServeMux()
 	NewCmdHandle(&mockWorker{}, nil, zaptest.NewLogger(t)).Register(router)
 	for _, tc := range []struct {
 		body string
 		want int
 	}{
+		{`{"cmd":[{},{}],"pipeMapping":[{"out":{"index":1},"max":-1}]}`, http.StatusBadRequest},
+		{`{"cmd":[{},{}],"pipeMapping":[{"out":{"index":1},"max":18446744073709551615}]}`, http.StatusOK},
 		{`{"cmd":[{}],"pipeMapping":[{"transferLimit":0}]}`, http.StatusOK},
 		{`{"cmd":[{},{}],"pipeMapping":[{"in":{"fd":-1},"transferLimit":1}]}`, http.StatusBadRequest},
 		{`{"cmd":[{},{}],"pipeMapping":[{"out":{"index":2},"transferLimit":1}]}`, http.StatusBadRequest},

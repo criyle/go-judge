@@ -90,7 +90,7 @@ func convertPBStreamRequest(req *pb.Request) *model.Request {
 		ret.PipeMapping = append(ret.PipeMapping, model.PipeMap{
 			In:              convertPBStreamPipeIndex(p.GetIn()),
 			Out:             convertPBStreamPipeIndex(p.GetOut()),
-			Max:             int64(p.GetMax()),
+			Max:             p.GetMax(),
 			TransferLimit:   p.GetTransferLimit(),
 			Name:            p.GetName(),
 			Proxy:           p.GetProxy(),

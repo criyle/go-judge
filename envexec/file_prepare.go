@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 
 	"github.com/creack/pty"
@@ -420,6 +421,8 @@ func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*
 	}
 	var buffer *os.File
 	if p.Name != "" {
+		// File sizes are signed even though the wire limit is unsigned.
+		p.Limit = min(p.Limit, math.MaxInt64)
 		buffer, err = newStoreFile()
 		if err != nil {
 			closeFiles(out1, in1, out2, in2)

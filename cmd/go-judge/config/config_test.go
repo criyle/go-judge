@@ -17,7 +17,7 @@ func load(t *testing.T, pid1 bool, env map[string]string, args ...string) Config
 	var c Config
 	f := c.flags(pid1, io.Discard)
 	f.SetOutput(io.Discard)
-	if err := parse(f, args, func(key string) string { return env[key] }); err != nil {
+	if err := c.parse(f, args, func(key string) string { return env[key] }); err != nil {
 		t.Fatal(err)
 	}
 	return c
@@ -92,7 +92,7 @@ func TestPrecedence(t *testing.T) {
 func TestInvalidEnvironment(t *testing.T) {
 	for _, key := range []string{"ES_RELEASE", "ES_PARALLELISM", "ES_FILE_TIMEOUT", "ES_OUTPUT_LIMIT"} {
 		var c Config
-		err := parse(c.flags(false, io.Discard), []string{"-release=false"}, func(k string) string {
+		err := c.parse(c.flags(false, io.Discard), []string{"-release=false"}, func(k string) string {
 			if k == key {
 				return "invalid"
 			}
@@ -111,7 +111,7 @@ func TestUsage(t *testing.T) {
 			var c Config
 			f := c.flags(false, &output)
 			f.SetOutput(&output)
-			err := parse(f, []string{arg}, func(key string) string {
+			err := c.parse(f, []string{arg}, func(key string) string {
 				if key == "ES_AUTH_TOKEN" {
 					return "secret-token"
 				}
@@ -130,4 +130,28 @@ func TestUsage(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWorkerLimits(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		env  map[string]string
+		want string
+	}{
+		{args: []string{"-parallelism=0"}, want: "parallelism"},
+		{env: map[string]string{"ES_PARALLELISM": "-1"}, want: "parallelism"},
+		{args: []string{"-time-limit-checker-interval=-1ms"}, want: "time-limit-checker-interval"},
+		{env: map[string]string{"ES_TIME_LIMIT_CHECKER_INTERVAL": "-1s"}, want: "time-limit-checker-interval"},
+	} {
+		var c Config
+		err := c.parse(c.flags(false, io.Discard), tc.args, func(k string) string { return tc.env[k] })
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("args=%v env=%v: expected error naming %s, got %v", tc.args, tc.env, tc.want, err)
+		}
+	}
+	c := load(t, false, map[string]string{"ES_PARALLELISM": "0", "ES_TIME_LIMIT_CHECKER_INTERVAL": "-1s"}, "-parallelism=2", "-time-limit-checker-interval=0")
+	check(t, "parallelism", c.Parallelism, 2)
+	check(t, "interval", c.TimeLimitCheckerInterval, time.Duration(0))
+	c = load(t, false, nil, "-parallelism=0", "-cpuset=0,1")
+	check(t, "cpuset", c.Cpuset, []string{"0", "1"})
 }

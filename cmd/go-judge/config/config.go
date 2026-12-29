@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -63,14 +64,14 @@ type Config struct {
 
 // Load applies defaults, then non-empty ES_* variables, then command-line flags.
 func (c *Config) Load() error {
-	return parse(c.flags(os.Getpid() == 1, os.Stdout), os.Args[1:], os.Getenv)
+	return c.parse(c.flags(os.Getpid() == 1, os.Stdout), os.Args[1:], os.Getenv)
 }
 
 func envName(name string) string {
 	return "ES_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 }
 
-func parse(f *flag.FlagSet, args []string, getenv func(string) string) error {
+func (c *Config) parse(f *flag.FlagSet, args []string, getenv func(string) string) error {
 	// Register all defaults before applying the environment so values such as
 	// ES_AUTH_TOKEN never become defaults in help or error output.
 	var envErr error
@@ -88,7 +89,17 @@ func parse(f *flag.FlagSet, args []string, getenv func(string) string) error {
 	if envErr != nil {
 		return envErr
 	}
-	return f.Parse(args)
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	// Explicit CPU sets determine the worker count when configured.
+	if len(c.Cpuset) == 0 && c.Parallelism <= 0 {
+		return errors.New("parallelism must be positive when cpuset is not set")
+	}
+	if c.TimeLimitCheckerInterval < 0 {
+		return errors.New("time-limit-checker-interval must not be negative")
+	}
+	return nil
 }
 
 func (c *Config) flags(pid1 bool, stdout io.Writer) *flag.FlagSet {

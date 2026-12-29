@@ -139,8 +139,7 @@ func Exec(e *C.char) *C.char {
 	if err != nil {
 		return nil
 	}
-	rtCh, _ := work.Submit(context.TODO(), r)
-	rt := <-rtCh
+	rt := work.Submit(context.Background(), r)
 	ret, err := model.ConvertResponse(rt, true)
 	if err != nil {
 		return nil
@@ -148,6 +147,7 @@ func Exec(e *C.char) *C.char {
 	defer ret.Close()
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(ret); err != nil {
+		rt.DiscardCached()
 		return nil
 	}
 	return C.CString(buf.String())

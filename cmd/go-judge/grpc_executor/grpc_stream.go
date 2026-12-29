@@ -8,7 +8,6 @@ import (
 	"github.com/criyle/go-judge/pb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 )
 
 var _ stream.Stream = &streamWrapper{}
@@ -21,11 +20,7 @@ func (sw *streamWrapper) Send(r stream.Response) error {
 	res := &pb.StreamResponse{}
 	switch {
 	case r.Response != nil:
-		resp, err := convertPBResponse(*r.Response)
-		if err != nil {
-			return status.Errorf(codes.Aborted, "response: %v", err)
-		}
-		res.SetExecResponse(proto.ValueOrDefault(resp))
+		res.SetExecResponse(convertPBResponse(*r.Response))
 	case r.Output != nil:
 		res.SetExecOutput(pb.StreamResponse_Output_builder{
 			Index:   uint32(r.Output.Index),
@@ -171,6 +166,9 @@ func (e *execServer) ExecStream(es pb.Executor_ExecStreamServer) error {
 		es: es,
 	}
 	if err := stream.Start(es.Context(), w, e.worker, e.srcPrefix, e.logger); err != nil {
+		if cause := es.Context().Err(); cause != nil {
+			return status.FromContextError(cause).Err()
+		}
 		return status.Error(codes.Internal, err.Error())
 	}
 	return nil

@@ -54,12 +54,16 @@ func (c *cmdHandle) handleRun(w http.ResponseWriter, request *http.Request) {
 	if ce := c.logger.Check(zap.DebugLevel, "request"); ce != nil {
 		ce.Write(zap.String("body", fmt.Sprintf("%+v", r)))
 	}
-	rtCh, _ := c.worker.Submit(request.Context(), r)
-	rt := <-rtCh
+	rt := c.worker.Submit(request.Context(), r)
+	if request.Context().Err() != nil {
+		rt.Discard()
+		return
+	}
 	if ce := c.logger.Check(zap.DebugLevel, "response"); ce != nil {
 		ce.Write(zap.String("body", fmt.Sprintf("%+v", rt)))
 	}
 	if rt.Error != nil {
+		rt.Discard()
 		statusCode := http.StatusInternalServerError
 		if errors.Is(rt.Error, worker.ErrFileNotFound) {
 			statusCode = http.StatusNotFound
@@ -77,6 +81,19 @@ func (c *cmdHandle) handleRun(w http.ResponseWriter, request *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 
 	if err := json.NewEncoder(w).Encode(res.Results); err != nil {
+		rt.DiscardCached()
 		c.logger.Error("encode response", zap.Error(err))
+		return
+	}
+	// Flush cached IDs while write errors can still be handled.
+	for _, result := range res.Results {
+		if len(result.FileIDs) == 0 {
+			continue
+		}
+		err := http.NewResponseController(w).Flush()
+		if request.Context().Err() != nil || (err != nil && !errors.Is(err, http.ErrNotSupported)) {
+			rt.DiscardCached()
+		}
+		return
 	}
 }

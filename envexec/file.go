@@ -56,129 +56,94 @@ type TerminalSize struct {
 	Y    uint16 // ws_ypixel: Height in pixels.
 }
 
-type fileStreamIn struct {
-	started chan struct{}
-	closed  chan struct{}
-	w       *sharedFile
+// streamFile may be closed before the worker creates the pipe. Publish
+// either the real endpoint or EOF exactly once, and release each reference once.
+type streamFile struct {
+	ready chan struct{}
+	init  sync.Once
+	close sync.Once
+	file  *sharedFile
 }
 
-func NewFileStreamIn() FileStreamIn {
-	return &fileStreamIn{
-		started: make(chan struct{}),
-		closed:  make(chan struct{}),
+func (f *streamFile) start(file *sharedFile) {
+	f.init.Do(func() {
+		f.file = file
+		close(f.ready)
+	})
+	if f.file != file {
+		file.Close()
 	}
+}
+
+func (f *streamFile) Close() error {
+	f.init.Do(func() { close(f.ready) })
+	err := io.ErrClosedPipe
+	f.close.Do(func() {
+		err = nil
+		if f.file != nil {
+			err = f.file.Close()
+		}
+	})
+	return err
+}
+
+type fileStreamIn struct{ streamFile }
+
+func NewFileStreamIn() FileStreamIn {
+	return &fileStreamIn{streamFile{ready: make(chan struct{})}}
 }
 
 func (*fileStreamIn) isFile() {}
 
-func (f *fileStreamIn) start(w *sharedFile) {
-	select {
-	case <-f.closed:
-		w.Close()
-
-	default:
-		f.w = w
-		close(f.started)
-	}
-}
-
 func (f *fileStreamIn) Write(b []byte) (int, error) {
-	select {
-	case <-f.started:
-		return f.w.f.Write(b)
-
-	case <-f.closed:
+	<-f.ready
+	if f.file == nil {
 		return 0, io.EOF
 	}
+	return f.file.f.Write(b)
 }
 
 func (f *fileStreamIn) SetSize(s *TerminalSize) error {
-	select {
-	case <-f.started:
-		return pty.Setsize(f.w.f, &pty.Winsize{
-			Rows: s.Rows,
-			Cols: s.Cols,
-			X:    s.X,
-			Y:    s.Y,
-		})
-
-	case <-f.closed:
+	<-f.ready
+	if f.file == nil {
 		return io.ErrClosedPipe
 	}
+	return pty.Setsize(f.file.f, &pty.Winsize{Rows: s.Rows, Cols: s.Cols, X: s.X, Y: s.Y})
 }
 
-func (f *fileStreamIn) Close() error {
-	select {
-	case <-f.started:
-		close(f.closed)
-		return f.w.Close()
-
-	case <-f.closed:
-		return io.ErrClosedPipe
-
-	default:
-		close(f.closed)
-		return nil
-	}
-}
-
-// FileStreamOut represent a out streaming pipe and the streamer is able to read
-// to the read end of the pipe after pipe created. It is the callers
-// responsibility to close the ReadPipe
+// FileStreamOut provides the read end of a command output pipe.
 type FileStreamOut interface {
 	File
 	io.ReadCloser
 }
 
 type fileStreamOut struct {
-	started chan struct{}
-	closed  chan struct{}
-	r       *sharedFile
+	streamFile
+	done <-chan struct{}
 }
 
 func NewFileStreamOut() FileStreamOut {
-	return &fileStreamOut{
-		started: make(chan struct{}),
-		closed:  make(chan struct{}),
-	}
+	return NewFileStreamOutWithDone(nil)
+}
+
+// NewFileStreamOutWithDone returns EOF if execution ends before pipe setup.
+// Once a pipe exists its buffered output remains readable through EOF.
+func NewFileStreamOutWithDone(done <-chan struct{}) FileStreamOut {
+	return &fileStreamOut{streamFile: streamFile{ready: make(chan struct{})}, done: done}
 }
 
 func (*fileStreamOut) isFile() {}
 
-func (f *fileStreamOut) start(r *sharedFile) {
+func (f *fileStreamOut) Read(p []byte) (int, error) {
 	select {
-	case <-f.closed:
-		r.Close()
-
-	default:
-		f.r = r
-		close(f.started)
+	case <-f.ready:
+	case <-f.done:
+		f.init.Do(func() { close(f.ready) })
 	}
-}
-
-func (f *fileStreamOut) Read(p []byte) (n int, err error) {
-	select {
-	case <-f.started:
-		return f.r.f.Read(p)
-
-	case <-f.closed:
+	if f.file == nil {
 		return 0, io.EOF
 	}
-}
-
-func (f *fileStreamOut) Close() error {
-	select {
-	case <-f.started:
-		close(f.closed)
-		return f.r.Close()
-
-	case <-f.closed:
-		return io.ErrClosedPipe
-
-	default:
-		close(f.closed)
-		return nil
-	}
+	return f.file.f.Read(p)
 }
 
 // FileInput represent file input which will be opened in read-only mode

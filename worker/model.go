@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/criyle/go-judge/envexec"
+	"github.com/criyle/go-judge/filestore"
 )
 
 type Size = envexec.Size
@@ -71,6 +72,35 @@ type Response struct {
 	RequestID string
 	Results   []Result
 	Error     error
+	store     filestore.FileStore
+}
+
+// Discard releases output when a client disconnects before receiving its result.
+func (r Response) Discard() {
+	r.DiscardFiles()
+	r.DiscardCached()
+}
+
+// DiscardFiles releases inline files, leaving cached IDs intact.
+func (r Response) DiscardFiles() {
+	for _, res := range r.Results {
+		for _, f := range res.Files {
+			f.Close()
+			os.Remove(f.Name())
+		}
+	}
+}
+
+// DiscardCached removes cached outputs whose IDs could not be delivered.
+func (r Response) DiscardCached() {
+	if r.store == nil {
+		return
+	}
+	for _, res := range r.Results {
+		for _, id := range res.FileIDs {
+			r.store.Remove(id)
+		}
+	}
 }
 
 func (r Result) String() string {

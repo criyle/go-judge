@@ -126,7 +126,6 @@ type Result struct {
 	FileIDs    map[string]string `json:"fileIds,omitempty"`
 	FileError  []FileError       `json:"fileError,omitempty"`
 
-	files []string
 	Buffs map[string][]byte `json:"-"`
 }
 
@@ -184,50 +183,28 @@ func (r *Response) Close() {
 
 // Close need to be called when mmap specified to be true
 func (r *Result) Close() {
-	// remove temporary files
-	for _, f := range r.files {
-		os.Remove(f)
-	}
-	// remove potential mmap
 	for _, b := range r.Buffs {
 		releaseByte(b)
 	}
 }
 
-// ConvertResponse converts
-func ConvertResponse(r worker.Response, mmap bool) (ret Response, err error) {
-	// in error case, release all resources
-	defer func() {
-		if err != nil {
-			for _, r := range ret.Results {
-				r.Close()
-			}
-			for _, r := range r.Results {
-				for _, f := range r.Files {
-					f.Close()
-					os.Remove(f.Name())
-				}
-			}
-		}
-		// if no mmap required, close all files
-		if !mmap {
-			for _, r := range ret.Results {
-				r.Close()
-			}
-		}
-	}()
-
-	ret = Response{
+// ConvertResponse consumes inline files. Close the response after using mapped data.
+func ConvertResponse(r worker.Response, mmap bool) (Response, error) {
+	// On Linux a mapping remains valid after the file is closed and unlinked.
+	defer r.DiscardFiles()
+	ret := Response{
 		RequestID: r.RequestID,
 		Results:   make([]Result, 0, len(r.Results)),
 		mmap:      mmap,
 	}
-	for _, r := range r.Results {
-		res, err := convertResult(r, mmap)
-		if err != nil {
-			return ret, err
-		}
+	for _, result := range r.Results {
+		res, err := convertResult(result, mmap)
 		ret.Results = append(ret.Results, res)
+		if err != nil {
+			ret.Close()
+			r.DiscardCached()
+			return Response{}, err
+		}
 	}
 	if r.Error != nil {
 		ret.ErrorMsg = r.Error.Error()
@@ -278,7 +255,6 @@ func convertResult(r worker.Result, mmap bool) (Result, error) {
 			}
 			res.Files[k] = byteArrayToString(b)
 
-			res.files = append(res.files, f.Name())
 			res.Buffs[k] = b
 		}
 	}

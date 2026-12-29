@@ -1,7 +1,6 @@
 package wsexecutor
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,74 +19,37 @@ const maxPackedStreamField = 15
 var errStreamFieldTooLarge = errors.New("stream index or fd exceeds websocket wire limit")
 
 type streamWrapper struct {
-	ctx    context.Context
-	conn   *websocket.Conn
-	sendCh chan stream.Response
+	conn *websocket.Conn
 }
 
-func (w *streamWrapper) sendLoop() {
-	conn := w.conn
-	defer conn.Close()
-
-	ticker := time.NewTicker(pingPeriod)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-w.ctx.Done():
-			return
-		case r := <-w.sendCh:
-			conn.SetWriteDeadline(time.Now().Add(writeWait))
-			switch {
-			case r.Response != nil:
-				w, err := conn.NextWriter(websocket.BinaryMessage)
-				if err != nil {
-					return
-				}
-				if _, err := w.Write([]byte{1}); err != nil {
-					return
-				}
-				if err := json.NewEncoder(w).Encode(r.Response); err != nil {
-					return
-				}
-				if err := w.Close(); err != nil {
-					return
-				}
-				conn.Close()
-				return
-			case r.Output != nil:
-				if r.Output.Index > maxPackedStreamField || r.Output.Fd > maxPackedStreamField {
-					return
-				}
-				w, err := conn.NextWriter(websocket.BinaryMessage)
-				if err != nil {
-					return
-				}
-				if _, err := w.Write([]byte{2, byte(r.Output.Index<<4 | r.Output.Fd)}); err != nil {
-					return
-				}
-				if _, err := w.Write(r.Output.Content); err != nil {
-					return
-				}
-				if err := w.Close(); err != nil {
-					return
-				}
-			}
-		case <-ticker.C:
-			conn.SetWriteDeadline(time.Now().Add(writeWait))
-			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
-				return
-			}
+// Send returns only once the frame is written, so backpressure and write
+// errors reach the execution loop even after the last input frame.
+func (w *streamWrapper) Send(r stream.Response) error {
+	w.conn.SetWriteDeadline(time.Now().Add(writeWait))
+	writer, err := w.conn.NextWriter(websocket.BinaryMessage)
+	if err != nil {
+		return err
+	}
+	switch {
+	case r.Response != nil:
+		if _, err = writer.Write([]byte{1}); err != nil {
+			return err
+		}
+		if err = json.NewEncoder(writer).Encode(r.Response); err != nil {
+			return err
+		}
+	case r.Output != nil:
+		if r.Output.Index > maxPackedStreamField || r.Output.Fd > maxPackedStreamField {
+			return errStreamFieldTooLarge
+		}
+		if _, err = writer.Write([]byte{2, byte(r.Output.Index<<4 | r.Output.Fd)}); err != nil {
+			return err
+		}
+		if _, err = writer.Write(r.Output.Content); err != nil {
+			return err
 		}
 	}
-}
-
-func (w *streamWrapper) Send(resp stream.Response) error {
-	select {
-	case <-w.ctx.Done():
-		return w.ctx.Err()
-	case w.sendCh <- resp:
-		return nil
-	}
+	return writer.Close()
 }
 
 func (w *streamWrapper) Recv() (*stream.Request, error) {

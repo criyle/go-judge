@@ -13,8 +13,6 @@ func fileToByte(f *os.File, mmap bool) ([]byte, error) {
 }
 
 func fileToByteMmap(f *os.File) ([]byte, error) {
-	defer f.Close()
-
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, err

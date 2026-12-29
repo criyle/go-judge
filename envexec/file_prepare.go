@@ -32,6 +32,10 @@ func prepareCmdFdTTY(c *Cmd, count int, newStoreFile NewStoreFile) (f []*os.File
 		return nil, nil, err
 	}
 	sf := newSharedFile(fPty)
+	// Keep the master alive while attaching the remaining streams, even
+	// when stdin was already closed by the peer.
+	sf.Acquire()
+	defer sf.Close()
 
 	files := make([]*os.File, count)
 	pipeToCollect := make([]pipeCollector, 0)

@@ -37,12 +37,36 @@ architectures:
 
 The converter puts only syscall groups common to every supported architecture
 in `base`, and resolves Moby architecture selectors into each architecture's
-additions. Runtime loading merges `base` with the selected additions and sends
-the result directly to Elastic's assembler; it does not modify or filter
-syscall groups.
+additions. Runtime loading processes `base` first, then the selected
+architecture, preserving rule order within each list.
 
 The default profile is embedded into the go-judge binary. Pass `-seccomp-conf
 <path>` to use an external profile instead.
+
+A syscall group with `action: errno` accepts an optional `errno` field.
+Use the canonical Linux error name for the target architecture, in uppercase.
+Omitting the field preserves the default `EPERM`. Unknown names and use with
+other actions are configuration errors. This applies to both `names` and
+`names_with_args` groups. The top-level `default_action` is unchanged.
+
+```yaml
+base:
+  syscalls:
+    - names: [copy_file_range]
+      action: errno
+      errno: ENOSYS
+    - names: [sendfile, splice]
+      action: errno
+      errno: EINVAL
+```
+
+In the generated profile, `copy_file_range` returns `ENOSYS`.
+OpenJDK and libuv can then try `sendfile`. Both `sendfile`
+(including 32-bit `sendfile64`) and `splice` return `EINVAL` to signal
+unsupported descriptors. This permits buffered fallback in libuv and Go
+where `ENOSYS` alone is insufficient. The filter never executes these calls.
+`tee` and `vmsplice` still return `EPERM`. Regenerate external profiles
+and update the binary together to get these defaults.
 
 The generated policy is intentionally stricter than the Moby baseline. In
 addition to `personality`, it denies unused groups for cross-process

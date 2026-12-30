@@ -103,3 +103,16 @@ func TestGetpgidOnlyAllowsCurrentProcess(t *testing.T) {
 	}
 	t.Fatal("self-only getpgid rule was not generated")
 }
+
+func TestFileTransfersNeverAllowed(t *testing.T) {
+	names := []string{"copy_file_range", "sendfile", "sendfile64", "splice", "tee", "vmsplice"}
+	for _, target := range targetArchitectures {
+		info, err := arch.GetInfo(target.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := validNamesForTarget(names, target, info); len(got) != 0 {
+			t.Errorf("%s allows %v", target.name, got)
+		}
+	}
+}

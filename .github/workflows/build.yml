@@ -90,7 +90,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./go-judge -silent > go-judge.log 2>&1 &
+          source integration_test/runner-tools.sh
+          ./go-judge -mount-conf "$test_mount" -silent > go-judge.log 2>&1 &
           server_pid=$!
           cleanup() {
             status=$?
@@ -120,7 +121,8 @@ jobs:
             exit 1
           fi
           go test ./...
-          go test -tags integration -count=1 ./integration_test
+          go test -tags integration -count=1 -v -run ^TestSeccomp_Hydro$ ./integration_test
+          go test -tags integration -count=1 -skip ^TestSeccomp_Hydro$ ./integration_test
 
       - name: Upload go-judge log on failure
         if: failure()

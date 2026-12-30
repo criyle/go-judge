@@ -59,6 +59,13 @@ int main() {
     check("personality", syscall(SYS_personality, 0));
 
     errno = 0;
+    check("copy_file_range", syscall(SYS_copy_file_range, -1, nullptr, -1, nullptr, 1, 0));
+    check("sendfile", syscall(SYS_sendfile, -1, -1, nullptr, 1));
+    check("splice", syscall(SYS_splice, -1, nullptr, -1, nullptr, 1, 0));
+    check("tee", syscall(SYS_tee, -1, -1, 1, 0));
+    check("vmsplice", syscall(SYS_vmsplice, -1, nullptr, 0, 0));
+
+    errno = 0;
     int unixSocket = socket(AF_UNIX, SOCK_STREAM, 0);
     check("socket_AF_UNIX", unixSocket);
     if (unixSocket >= 0) close(unixSocket);
@@ -135,6 +142,8 @@ int main() {
 
 	want := map[string]int{
 		"ptrace": 1, "process_vm_readv": 1, "process_vm_writev": 1, "personality": 1,
+		"copy_file_range": int(syscall.ENOSYS), "sendfile": int(syscall.EINVAL), "splice": int(syscall.EINVAL),
+		"tee": int(syscall.EPERM), "vmsplice": int(syscall.EPERM),
 	}
 	// An inherited seccomp filter can deny socket families even when the
 	// generated profile allows them. The converter unit test checks the
@@ -165,7 +174,7 @@ int main() {
 	}
 	for name, errno := range want {
 		if got[name] != errno {
-			t.Errorf("%s: got errno %d, want EPERM (1); output=%q", name, got[name], result.Files["stdout"])
+			t.Errorf("%s: got errno %d, want %d; output=%q", name, got[name], errno, result.Files["stdout"])
 		}
 	}
 	for _, name := range allowed {

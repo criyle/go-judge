@@ -68,9 +68,7 @@ var targetArchitectures = []targetArchitecture{
 }
 
 // These syscall groups are intentionally stricter than the Moby baseline.
-// Every entry is absent from the current compiler/runtime observation, and the
-// groups are excluded because they add authority or kernel attack surface that
-// submitted programs do not need.
+// They add authority or kernel interfaces that submitted programs can do without.
 var deniedSyscallGroups = []struct {
 	reason string
 	names  []string
@@ -124,10 +122,10 @@ var deniedSyscallGroups = []struct {
 		names:  []string{"listmount", "name_to_handle_at", "openat2", "statmount"},
 	},
 	{
-		// Kernel-mediated descriptor-to-descriptor transfer is unnecessary for
-		// the observed workloads and complicates copy/data-flow auditing.
+		// Keep kernel-mediated transfers disabled. Report unsupported file
+		// copy operations separately so runtimes can fall back to read/write.
 		reason: "kernel-mediated data transfer",
-		names:  []string{"copy_file_range", "sendfile", "splice", "tee", "vmsplice"},
+		names:  []string{"copy_file_range", "sendfile", "sendfile64", "splice", "tee", "vmsplice"},
 	},
 }
 
@@ -196,10 +194,16 @@ func main() {
 	fmt.Fprintln(o, "default_action: errno")
 	fmt.Fprintln(o, "base:")
 	fmt.Fprintln(o, "  syscalls:")
+	fmt.Fprintln(o, "    - names: [copy_file_range]\n      action: errno\n      errno: ENOSYS")
+	fmt.Fprintln(o, "    - names: [sendfile, splice]\n      action: errno\n      errno: EINVAL")
 	writePolicyGroups(o, commonGroups(order, base), "    ")
 	fmt.Fprintln(o, "architectures:")
 	for _, target := range targetArchitectures {
 		fmt.Fprintf(o, "  %s:\n    syscalls:\n", target.name)
+		info, _ := arch.GetInfo(target.name) // already validated above
+		if _, ok := info.SyscallNames["sendfile64"]; ok {
+			fmt.Fprintln(o, "      - names: [sendfile64]\n        action: errno\n        errno: EINVAL")
+		}
 		writePolicyGroups(o, additionalGroups(order, policies[target.name], base), "      ")
 	}
 }

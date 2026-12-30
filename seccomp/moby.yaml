@@ -1,6 +1,12 @@
 default_action: errno
 base:
   syscalls:
+    - names: [copy_file_range]
+      action: errno
+      errno: ENOSYS
+    - names: [sendfile, splice]
+      action: errno
+      errno: EINVAL
     - names:
         - accept4
         - adjtimex
@@ -334,6 +340,9 @@ architectures:
         action: allow
   i386:
     syscalls:
+      - names: [sendfile64]
+        action: errno
+        errno: EINVAL
       - names:
           - access
           - alarm
@@ -399,7 +408,6 @@ architectures:
           - sched_rr_get_interval_time64
           - select
           - semtimedop_time64
-          - sendfile64
           - setfsgid32
           - setfsuid32
           - setgid32
@@ -474,6 +482,9 @@ architectures:
         action: allow
   arm:
     syscalls:
+      - names: [sendfile64]
+        action: errno
+        errno: EINVAL
       - names:
           - accept
           - access
@@ -537,7 +548,6 @@ architectures:
           - semtimedop
           - semtimedop_time64
           - send
-          - sendfile64
           - setfsgid32
           - setfsuid32
           - setgid32

@@ -103,6 +103,9 @@ int main() {
     check("pr_get_seccomp", prctl(PR_GET_SECCOMP, 0UL, 0UL, 0UL, 0UL));
     errno = 0;
     check("tiocsctty", syscall(SYS_ioctl, -1, TIOCSCTTY, 0));
+    // musl passes ioctl requests as signed int. EBADF confirms the kernel saw the call.
+    errno = 0;
+    check("signed_tcgets2", syscall(SYS_ioctl, -1, (long)(int)0x802c542aU, 0));
     errno = 0;
     check("clone3", syscall(SYS_clone3, nullptr, 0));
     errno = 0;
@@ -199,6 +202,7 @@ int main() {
 		"clone3": syscall.ENOSYS, "unshare": syscall.EPERM,
 		"seccomp": syscall.EPERM, "pr_set_seccomp": syscall.EPERM,
 		"pr_get_seccomp": 0, "tiocsctty": syscall.EBADF,
+		"signed_tcgets2": syscall.EBADF,
 	} {
 		if value, ok := got[name]; !ok || value != int(want) {
 			t.Errorf("%s: got errno %d, want %d", name, got[name], want)
@@ -303,8 +307,8 @@ func TestSeccomp_IoctlWithAndWithoutTTY(t *testing.T) {
 	if _, err := os.Stat(python); os.IsNotExist(err) {
 		t.Skip("python3 unavailable")
 	}
-	// Exercise TCGETS2 even on hosts whose libc still uses TCGETS. TIOCGWINSZ
-	// must be denied by the policy even on a terminal that supports it.
+	// Exercise the terminal queries used by glibc and musl independently
+	// of the host libc. Changing the window size must remain forbidden.
 	const check = `import errno, fcntl, os, sys
 tty = sys.argv[1] == "true"
 for fd in (0, 1, 2):
@@ -316,15 +320,23 @@ for fd in (0, 1, 2):
     else:
         if not tty:
             raise RuntimeError("TCGETS2 succeeded on a pipe")
+    try:
+        os.get_terminal_size(fd)
+    except OSError as e:
+        if tty or e.errno != errno.ENOTTY:
+            raise
+    else:
+        if not tty:
+            raise RuntimeError("TIOCGWINSZ succeeded on a pipe")
     if os.isatty(fd) != tty:
         raise RuntimeError("unexpected tty state on fd %d" % fd)
 try:
-    os.get_terminal_size(1)
+    fcntl.ioctl(1, 0x5414, bytes(8))  # TIOCSWINSZ
 except OSError as e:
     if e.errno != errno.EPERM:
         raise
 else:
-    raise RuntimeError("unexpected TIOCGWINSZ success")
+    raise RuntimeError("unexpected TIOCSWINSZ success")
 print("ok")
 `
 	client := &http.Client{Timeout: 20 * time.Second}

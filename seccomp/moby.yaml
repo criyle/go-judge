@@ -41,43 +41,56 @@ base:
               operation: Equal
               value: 1
       action: allow
-    # Full-width ioctl allowlist: TCGETS, TCGETS2, TIOCSCTTY, TIOCGPGRP, FIONREAD, FIONBIO, FIOCLEX.
+    # 32-bit ioctl allowlist: TCGETS, TCGETS2, TIOCSCTTY, TIOCGPGRP, TIOCGWINSZ, FIONREAD, FIONBIO, FIOCLEX.
     - names_with_args:
         - name: ioctl
           arguments:
             - position: 1
               operation: Equal
               value: 21505
+              width: 32
         - name: ioctl
           arguments:
             - position: 1
               operation: Equal
               value: 2150388778
+              width: 32
         - name: ioctl
           arguments:
             - position: 1
               operation: Equal
               value: 21518
+              width: 32
         - name: ioctl
           arguments:
             - position: 1
               operation: Equal
               value: 21519
+              width: 32
+        - name: ioctl
+          arguments:
+            - position: 1
+              operation: Equal
+              value: 21523
+              width: 32
         - name: ioctl
           arguments:
             - position: 1
               operation: Equal
               value: 21531
+              width: 32
         - name: ioctl
           arguments:
             - position: 1
               operation: Equal
               value: 21537
+              width: 32
         - name: ioctl
           arguments:
             - position: 1
               operation: Equal
               value: 21585
+              width: 32
       action: allow
     - names_with_args:
         - name: getpgid
@@ -316,9 +329,6 @@ base:
         - clone3
       action: allow
     - names:
-        - kill
-      action: allow
-    - names:
         - unshare
       action: allow
 architectures:
@@ -429,7 +439,6 @@ architectures:
           - getrlimit
           - getuid32
           - inotify_init
-          - io_pgetevents_time64
           - ipc
           - lchown
           - lchown32
@@ -539,7 +548,6 @@ architectures:
           - getresuid32
           - getuid32
           - inotify_init
-          - io_pgetevents_time64
           - lchown
           - lchown32
           - link

@@ -7,7 +7,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/criyle/go-judge/pb v1.4.1
 	github.com/criyle/go-sandbox v0.15.0
-	github.com/criyle/go-seccomp v0.1.0
+	github.com/criyle/go-seccomp v0.1.1
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510
 	github.com/gorilla/websocket v1.5.3

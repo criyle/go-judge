@@ -26,12 +26,27 @@ func TestStrictSyscallsAreExcluded(t *testing.T) {
 	}
 }
 
+func TestInitKillAllowedOnce(t *testing.T) {
+	for _, names := range [][]string{{"read"}, {"read", "kill"}} {
+		groups := generatePolicy([]group{{Names: names, Action: "SCMP_ACT_ALLOW"}}, targetArchitectures[0])
+		count := 0
+		for _, g := range groups {
+			if slices.Contains(g.names, "kill") {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("input %v: got %d kill groups", names, count)
+		}
+	}
+}
+
 func TestIoctlAllowlist(t *testing.T) {
 	input := []group{
 		{Names: []string{"ioctl", "read"}, Action: "SCMP_ACT_ALLOW"},
-		{Names: []string{"ioctl"}, Action: "SCMP_ACT_ALLOW", Args: []arg{{Index: 1, Op: "SCMP_CMP_EQ", Value: unix.TIOCGWINSZ}}},
+		{Names: []string{"ioctl"}, Action: "SCMP_ACT_ALLOW", Args: []arg{{Index: 1, Op: "SCMP_CMP_EQ", Value: unix.TIOCSWINSZ}}},
 	}
-	want := []uint64{unix.TCGETS, unix.TCGETS2, unix.TIOCSCTTY, unix.TIOCGPGRP, unix.TIOCINQ, 0x5421, 0x5451}
+	want := []uint64{unix.TCGETS, unix.TCGETS2, unix.TIOCSCTTY, unix.TIOCGPGRP, unix.TIOCGWINSZ, unix.TIOCINQ, 0x5421, 0x5451}
 	for _, target := range targetArchitectures {
 		var got []uint64
 		for _, g := range generatePolicy(input, target) {
@@ -42,7 +57,7 @@ func TestIoctlAllowlist(t *testing.T) {
 				if c.name != "ioctl" {
 					continue
 				}
-				if len(c.args) != 1 || c.args[0].Index != 1 || c.args[0].Op != "SCMP_CMP_EQ" {
+				if len(c.args) != 1 || c.args[0].Index != 1 || c.args[0].Op != "SCMP_CMP_EQ" || !c.args[0].low32 {
 					t.Fatalf("%s: invalid ioctl condition: %+v", target.name, c)
 				}
 				got = append(got, c.args[0].Value)

@@ -41,6 +41,7 @@ type arg struct {
 	Value    uint64 `json:"value"`
 	ValueTwo uint64 `json:"valueTwo"`
 	Op       string `json:"op"`
+	low32    bool   // Only for locally generated conditions.
 }
 
 type targetArchitecture struct {
@@ -114,7 +115,7 @@ var deniedSyscallGroups = []struct {
 	{
 		// Legacy asynchronous I/O is unused and adds another kernel I/O path.
 		reason: "legacy asynchronous I/O",
-		names:  []string{"io_cancel", "io_destroy", "io_getevents", "io_pgetevents", "io_setup", "io_submit"},
+		names:  []string{"io_cancel", "io_destroy", "io_getevents", "io_pgetevents", "io_pgetevents_time64", "io_setup", "io_submit"},
 	},
 	{
 		// These provide alternate filesystem-handle and mount-topology
@@ -352,22 +353,22 @@ func generatePolicy(groups []group, target targetArchitecture) []generatedGroup 
 		})
 	}
 	if _, ok := target.name.Number("ioctl"); ok {
-		// Linux request numbers shared by all four target ABIs. Each
-		// alternative compares the full 64-bit argument, including its
-		// upper word. See seccomp/ioctl-observation.md.
+		// Linux takes an unsigned int request. Match its low word so both
+		// zero-extended and sign-extended TCGETS2 reach the same rule.
 		ioctl := generatedGroup{key: "restricted-ioctl"}
 		for _, request := range []uint64{
 			0x5401,     // TCGETS
 			0x802c542a, // TCGETS2
 			0x540e,     // TIOCSCTTY
 			0x540f,     // TIOCGPGRP
+			0x5413,     // TIOCGWINSZ
 			0x541b,     // FIONREAD (TIOCINQ)
 			0x5421,     // FIONBIO
 			0x5451,     // FIOCLEX
 		} {
 			ioctl.conditions = append(ioctl.conditions, generatedCondition{
 				name: "ioctl",
-				args: []arg{{Index: 1, Value: request, Op: "SCMP_CMP_EQ"}},
+				args: []arg{{Index: 1, Value: request, Op: "SCMP_CMP_EQ", low32: true}},
 			})
 		}
 		generated = append(generated, ioctl)
@@ -392,7 +393,14 @@ func generatePolicy(groups []group, target targetArchitecture) []generatedGroup 
 			}},
 		})
 	}
+	// Moby already allows some of the calls required by the init process.
+initCalls:
 	for _, name := range []string{"clone", "clone3", "kill", "unshare"} {
+		for _, g := range generated {
+			if contains(g.names, name) {
+				continue initCalls
+			}
+		}
 		if _, ok := target.name.Number(name); ok {
 			generated = append(generated, generatedGroup{key: "init-" + name, names: []string{name}})
 		}
@@ -469,7 +477,7 @@ func additionalGroups(order []string, groups []generatedGroup, base map[string]g
 func writePolicyGroups(w io.Writer, groups []generatedGroup, indent string) {
 	for _, group := range groups {
 		if group.key == "restricted-ioctl" {
-			fmt.Fprintf(w, "%s# Full-width ioctl allowlist: TCGETS, TCGETS2, TIOCSCTTY, TIOCGPGRP, FIONREAD, FIONBIO, FIOCLEX.\n", indent)
+			fmt.Fprintf(w, "%s# 32-bit ioctl allowlist: TCGETS, TCGETS2, TIOCSCTTY, TIOCGPGRP, TIOCGWINSZ, FIONREAD, FIONBIO, FIOCLEX.\n", indent)
 		}
 		if len(group.conditions) > 0 {
 			writeConditions(w, group.conditions, indent)
@@ -637,6 +645,9 @@ func writeConditions(w io.Writer, conditions []generatedCondition, indent string
 				}
 			}
 			fmt.Fprintf(w, "%s        - position: %d\n%s          operation: %s\n%s          value: %d\n", indent, a.Index, indent, operation, indent, value)
+			if a.low32 {
+				fmt.Fprintf(w, "%s          width: 32\n", indent)
+			}
 			if operation == "MaskedEqual" {
 				fmt.Fprintf(w, "%s          mask: %d\n", indent, a.Value)
 			}

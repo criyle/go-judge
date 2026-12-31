@@ -1,6 +1,6 @@
 # Compiler and program ioctl observation
 
-The inherited policy permits the same seven requests during startup and workload
+The inherited policy permits the same eight requests during startup and workload
 execution, with pipes or PTYs. The launcher uses `TIOCSCTTY` for TTY setup.
 The workload filter leaves this request subject to normal kernel permission
 checks. The observations below describe how the list was chosen.
@@ -94,12 +94,11 @@ requests to submitted programs.
 
 The full runs used `strace -ff --seccomp-bpf`. To capture requests rejected
 by the filter, Bash, Node.js, C++ and Python 3 were traced again without
-`--seccomp-bpf`. The new profile returned `EPERM` for workload requests
+`--seccomp-bpf`. The six-request profile returned `EPERM` for workload requests
 including `TIOCGWINSZ`, `TCSETS` and `TIOCGPTN` in PTY mode. The programs
 still produced the expected output. Programs that rely on these operations
-can behave differently. The integration test
-`TestSeccomp_IoctlWithAndWithoutTTY` checks terminal detection and the
-window-size denial in both modes.
+can behave differently. The current profile also allows the window-size
+query described below.
 
 ## Extended terminal queries
 
@@ -109,3 +108,15 @@ broke Python terminal detection and GCC color diagnostics in PTY mode.
 The integration test now calls `TCGETS2` directly on all three standard
 descriptors, including on older libc versions. It expects success on a
 PTY and `ENOTTY` on pipes. Terminal-setting writes remain blocked.
+
+## musl compatibility
+
+On Linux amd64, a static musl 1.2.5 program passed a sign-extended
+`TCGETS2` request to `ioctl`. The seven-request profile in v1.15.0
+returned `EPERM` because it compared all 64 bits. Comparing the low 32
+bits fixed the direct query. The same program's `isatty()` still returned
+false on a PTY until the profile also allowed `TIOCGWINSZ`.
+
+The current integration tests check the signed request, terminal detection
+and window-size reads on PTYs and pipes. The filter still denies
+`TIOCSWINSZ`, which would change the window size.

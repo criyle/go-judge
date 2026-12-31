@@ -213,10 +213,10 @@ func checkDefaultDecisions(t *testing.T, vm *bpf.VM, info seccomp.Arch) {
 		{"ioctl", 3, unix.TIOCLINUX, false},
 		{"ioctl", 3, 1<<32 | unix.TIOCSTI, false},
 		{"ioctl", 3, 1<<32 | unix.TIOCLINUX, false},
-		{"ioctl", 3, unix.TIOCGWINSZ, false},
+		{"ioctl", 3, unix.TIOCSWINSZ, false},
 		{"ioctl", 3, 0, false},
 		{"ioctl", 3, 0xffffffff, false},
-		{"ioctl", 3, 1<<32 | unix.TIOCGWINSZ, false},
+		{"ioctl", 3, 1<<32 | unix.TIOCSWINSZ, false},
 		{"socket", unix.AF_UNIX, 0, true},
 		{"socket", unix.AF_INET, 0, true},
 		{"socket", unix.AF_INET6, 0, true},
@@ -226,6 +226,7 @@ func checkDefaultDecisions(t *testing.T, vm *bpf.VM, info seccomp.Arch) {
 		{"getpgid", 0, 0, true},
 		{"getpgid", 1, 0, false},
 		{"clone", 0, 0, true},
+		{"kill", 0, 0, true},
 		{"ptrace", 0, 0, false},
 		{"prctl", unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, false},
 		{"prctl", 1<<32 | unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, false},
@@ -233,10 +234,16 @@ func checkDefaultDecisions(t *testing.T, vm *bpf.VM, info seccomp.Arch) {
 		{"prctl", unix.PR_SET_NO_NEW_PRIVS, 1, true},
 		{"prctl", unix.PR_SET_NAME, unix.PR_SET_SECCOMP, true},
 	}
-	for _, request := range []uint64{unix.TCGETS, unix.TCGETS2, unix.TIOCSCTTY, unix.TIOCGPGRP, unix.TIOCINQ, 0x5421, 0x5451} {
+	for _, name := range []string{"io_cancel", "io_destroy", "io_getevents", "io_pgetevents", "io_setup", "io_submit"} {
+		cases = append(cases, decision{name, 0, 0, false})
+	}
+	if info == seccomp.I386 || info == seccomp.ARM {
+		cases = append(cases, decision{"io_pgetevents_time64", 0, 0, false})
+	}
+	for _, request := range []uint64{unix.TCGETS, unix.TCGETS2, unix.TIOCSCTTY, unix.TIOCGPGRP, unix.TIOCGWINSZ, unix.TIOCINQ, 0x5421, 0x5451} {
 		cases = append(cases, decision{"ioctl", 3, request, true},
-			decision{"ioctl", 3, 1<<32 | request, false},
-			decision{"ioctl", 3, 0xffffffff00000000 | request, false})
+			decision{"ioctl", 3, 1<<32 | request, true},
+			decision{"ioctl", 3, 0xffffffff00000000 | request, true})
 	}
 	for _, tc := range cases {
 		nr, ok := info.Number(tc.name)
@@ -563,7 +570,7 @@ func TestWorkloadSeccompDecisions(t *testing.T) {
 			check("seccomp", unix.SECCOMP_GET_ACTION_AVAIL, 0, unix.EPERM)
 			check("prctl", unix.PR_GET_SECCOMP, 0, 0)
 			check("prctl", unix.PR_SET_NAME, 0, 0)
-			for _, req := range []uint32{unix.TCGETS, unix.TCGETS2, unix.TIOCSCTTY, unix.TIOCGPGRP, unix.TIOCINQ, 0x5421, 0x5451} {
+			for _, req := range []uint32{unix.TCGETS, unix.TCGETS2, unix.TIOCSCTTY, unix.TIOCGPGRP, unix.TIOCGWINSZ, unix.TIOCINQ, 0x5421, 0x5451} {
 				check("ioctl", 3, req, 0)
 			}
 		})

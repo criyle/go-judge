@@ -82,7 +82,7 @@ and `mask` must fit the selected width. For example, a condition on a
 
 Use `width: 32` only when the upper bits should be ignored. To require
 zero upper bits, use a full-width `LessOrEqual` check against `0xffffffff`
-or compare against individual full-width constants as the `ioctl` rules do.
+or compare against individual full-width constants.
 
 The converter rejects repeated argument indices in an input OCI rule
 because runtime implementations differ in how they interpret them.
@@ -139,6 +139,9 @@ device-node creation, filesystem event attachment, cross-process
 signaling/scheduling, legacy asynchronous I/O, alternate filesystem/mount
 interfaces, and kernel-mediated data transfer. The source list in
 `cmd/seccomp-convert/main.go` documents the rationale for each group.
+The legacy asynchronous I/O exclusions include `io_pgetevents_time64`
+on i386 and ARM. Regenerate external profiles to apply this exclusion.
+
 Socket creation is limited to the observed `AF_UNIX`, `AF_INET`, and `AF_INET6`
 families; `socketpair` is limited to `AF_UNIX`. On i386, `socketcall` cannot be
 filtered by socket family because it passes its arguments through a pointer, so
@@ -151,8 +154,10 @@ Other operations, including `PR_SET_NO_NEW_PRIVS`, `PR_GET_SECCOMP` and
 `PR_SET_NAME`, remain available. Both launch paths use `seccomp(2)` to
 install filters, so only the workload layer blocks that syscall.
 
-The inherited filter allows only seven `ioctl` request numbers. Each alternative uses
-64-bit equality on argument 1, so nonzero upper bits never match.
+The inherited filter allows eight `ioctl` request numbers. Each rule uses
+`Equal` with `width: 32` on argument 1, matching the kernel's unsigned
+request type. This accepts both zero-extended and sign-extended `TCGETS2`
+requests. Upper bits cannot turn a blocked request into an allowed one.
 
 | Request | Number | Use |
 | --- | --- | --- |
@@ -160,16 +165,17 @@ The inherited filter allows only seven `ioctl` request numbers. Each alternative
 | `TCGETS2` | `0x802c542a` | Read extended terminal settings (glibc 2.43) |
 | `TIOCSCTTY` | `0x540e` | Establish the controlling terminal during TTY setup |
 | `TIOCGPGRP` | `0x540f` | Query the foreground process group |
+| `TIOCGWINSZ` | `0x5413` | Query terminal size and support musl `isatty()` |
 | `FIONREAD` | `0x541b` | Query readable bytes |
 | `FIONBIO` | `0x5421` | Set nonblocking I/O |
 | `FIOCLEX` | `0x5451` | Set close-on-exec |
 
 Other requests, including `TIOCSTI` and `TIOCLINUX`, return `EPERM`.
-All seven requests remain available to workloads with pipes or `tty: true`.
+All eight requests remain available to workloads with pipes or `tty: true`.
 Linux still enforces [controlling terminal permissions](https://man7.org/linux/man-pages/man2/TIOCSCTTY.2const.html).
-Keep unrelated host terminals out of the sandbox. Programs that require terminal
-size queries (`TIOCGWINSZ`) or changes to terminal settings (`TCSETS`)
-may fail. See the [workload observations](ioctl-observation.md).
+Keep unrelated host terminals out of the sandbox. Requests to change
+terminal size (`TIOCSWINSZ`) or terminal settings (`TCSETS`) remain blocked.
+See the [workload observations](ioctl-observation.md).
 
 If you use `-seccomp-conf`, regenerate the external profile or update its
 `ioctl` rules when upgrading. The loader preserves custom rules. The old

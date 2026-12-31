@@ -233,7 +233,7 @@ func checkDefaultDecisions(t *testing.T, vm *bpf.VM, info seccomp.Arch) {
 		{"prctl", unix.PR_SET_NO_NEW_PRIVS, 1, true},
 		{"prctl", unix.PR_SET_NAME, unix.PR_SET_SECCOMP, true},
 	}
-	for _, request := range []uint64{unix.TCGETS, unix.TIOCSCTTY, unix.TIOCGPGRP, unix.TIOCINQ, 0x5421, 0x5451} {
+	for _, request := range []uint64{unix.TCGETS, unix.TCGETS2, unix.TIOCSCTTY, unix.TIOCGPGRP, unix.TIOCINQ, 0x5421, 0x5451} {
 		cases = append(cases, decision{"ioctl", 3, request, true},
 			decision{"ioctl", 3, 1<<32 | request, false},
 			decision{"ioctl", 3, 0xffffffff00000000 | request, false})
@@ -563,7 +563,7 @@ func TestWorkloadSeccompDecisions(t *testing.T) {
 			check("seccomp", unix.SECCOMP_GET_ACTION_AVAIL, 0, unix.EPERM)
 			check("prctl", unix.PR_GET_SECCOMP, 0, 0)
 			check("prctl", unix.PR_SET_NAME, 0, 0)
-			for _, req := range []uint32{unix.TCGETS, unix.TIOCSCTTY, unix.TIOCGPGRP, unix.TIOCINQ, 0x5421, 0x5451} {
+			for _, req := range []uint32{unix.TCGETS, unix.TCGETS2, unix.TIOCSCTTY, unix.TIOCGPGRP, unix.TIOCINQ, 0x5421, 0x5451} {
 				check("ioctl", 3, req, 0)
 			}
 		})

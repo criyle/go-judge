@@ -1,6 +1,6 @@
 # Compiler and program ioctl observation
 
-The inherited policy permits the same six requests during startup and workload
+The inherited policy permits the same seven requests during startup and workload
 execution, with pipes or PTYs. The launcher uses `TIOCSCTTY` for TTY setup.
 The workload filter leaves this request subject to normal kernel permission
 checks. The observations below describe how the list was chosen.
@@ -100,3 +100,12 @@ still produced the expected output. Programs that rely on these operations
 can behave differently. The integration test
 `TestSeccomp_IoctlWithAndWithoutTTY` checks terminal detection and the
 window-size denial in both modes.
+
+## Extended terminal queries
+
+The original six requests covered the traced toolchains. On Ubuntu 26.04,
+glibc 2.43 uses `TCGETS2` to read terminal settings. Denying this query
+broke Python terminal detection and GCC color diagnostics in PTY mode.
+The integration test now calls `TCGETS2` directly on all three standard
+descriptors, including on older libc versions. It expects success on a
+PTY and `ENOTTY` on pipes. Terminal-setting writes remain blocked.

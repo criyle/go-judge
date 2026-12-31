@@ -31,7 +31,7 @@ func TestIoctlAllowlist(t *testing.T) {
 		{Names: []string{"ioctl", "read"}, Action: "SCMP_ACT_ALLOW"},
 		{Names: []string{"ioctl"}, Action: "SCMP_ACT_ALLOW", Args: []arg{{Index: 1, Op: "SCMP_CMP_EQ", Value: unix.TIOCGWINSZ}}},
 	}
-	want := []uint64{unix.TCGETS, unix.TIOCSCTTY, unix.TIOCGPGRP, unix.TIOCINQ, 0x5421, 0x5451}
+	want := []uint64{unix.TCGETS, unix.TCGETS2, unix.TIOCSCTTY, unix.TIOCGPGRP, unix.TIOCINQ, 0x5421, 0x5451}
 	for _, target := range targetArchitectures {
 		var got []uint64
 		for _, g := range generatePolicy(input, target) {

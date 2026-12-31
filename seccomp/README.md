@@ -151,12 +151,13 @@ Other operations, including `PR_SET_NO_NEW_PRIVS`, `PR_GET_SECCOMP` and
 `PR_SET_NAME`, remain available. Both launch paths use `seccomp(2)` to
 install filters, so only the workload layer blocks that syscall.
 
-The inherited filter allows only six `ioctl` request numbers. Each alternative uses
+The inherited filter allows only seven `ioctl` request numbers. Each alternative uses
 64-bit equality on argument 1, so nonzero upper bits never match.
 
 | Request | Number | Use |
 | --- | --- | --- |
 | `TCGETS` | `0x5401` | Read terminal settings |
+| `TCGETS2` | `0x802c542a` | Read extended terminal settings (glibc 2.43) |
 | `TIOCSCTTY` | `0x540e` | Establish the controlling terminal during TTY setup |
 | `TIOCGPGRP` | `0x540f` | Query the foreground process group |
 | `FIONREAD` | `0x541b` | Query readable bytes |
@@ -164,7 +165,7 @@ The inherited filter allows only six `ioctl` request numbers. Each alternative u
 | `FIOCLEX` | `0x5451` | Set close-on-exec |
 
 Other requests, including `TIOCSTI` and `TIOCLINUX`, return `EPERM`.
-All six requests remain available to workloads with pipes or `tty: true`.
+All seven requests remain available to workloads with pipes or `tty: true`.
 Linux still enforces [controlling terminal permissions](https://man7.org/linux/man-pages/man2/TIOCSCTTY.2const.html).
 Keep unrelated host terminals out of the sandbox. Programs that require terminal
 size queries (`TIOCGWINSZ`) or changes to terminal settings (`TCSETS`)

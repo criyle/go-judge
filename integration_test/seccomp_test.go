@@ -303,11 +303,19 @@ func TestSeccomp_IoctlWithAndWithoutTTY(t *testing.T) {
 	if _, err := os.Stat(python); os.IsNotExist(err) {
 		t.Skip("python3 unavailable")
 	}
-	// TCGETS should distinguish a pipe from a real terminal. TIOCGWINSZ
+	// Exercise TCGETS2 even on hosts whose libc still uses TCGETS. TIOCGWINSZ
 	// must be denied by the policy even on a terminal that supports it.
-	const check = `import errno, os, sys
+	const check = `import errno, fcntl, os, sys
 tty = sys.argv[1] == "true"
 for fd in (0, 1, 2):
+    try:
+        fcntl.ioctl(fd, 0x802c542a, bytearray(44))  # TCGETS2
+    except OSError as e:
+        if tty or e.errno != errno.ENOTTY:
+            raise
+    else:
+        if not tty:
+            raise RuntimeError("TCGETS2 succeeded on a pipe")
     if os.isatty(fd) != tty:
         raise RuntimeError("unexpected tty state on fd %d" % fd)
 try:

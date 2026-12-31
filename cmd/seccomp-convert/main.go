@@ -357,12 +357,13 @@ func generatePolicy(groups []group, target targetArchitecture) []generatedGroup 
 		// upper word. See seccomp/ioctl-observation.md.
 		ioctl := generatedGroup{key: "restricted-ioctl"}
 		for _, request := range []uint64{
-			0x5401, // TCGETS
-			0x540e, // TIOCSCTTY
-			0x540f, // TIOCGPGRP
-			0x541b, // FIONREAD (TIOCINQ)
-			0x5421, // FIONBIO
-			0x5451, // FIOCLEX
+			0x5401,     // TCGETS
+			0x802c542a, // TCGETS2
+			0x540e,     // TIOCSCTTY
+			0x540f,     // TIOCGPGRP
+			0x541b,     // FIONREAD (TIOCINQ)
+			0x5421,     // FIONBIO
+			0x5451,     // FIOCLEX
 		} {
 			ioctl.conditions = append(ioctl.conditions, generatedCondition{
 				name: "ioctl",
@@ -468,7 +469,7 @@ func additionalGroups(order []string, groups []generatedGroup, base map[string]g
 func writePolicyGroups(w io.Writer, groups []generatedGroup, indent string) {
 	for _, group := range groups {
 		if group.key == "restricted-ioctl" {
-			fmt.Fprintf(w, "%s# Full-width ioctl allowlist: TCGETS, TIOCSCTTY, TIOCGPGRP, FIONREAD, FIONBIO, FIOCLEX.\n", indent)
+			fmt.Fprintf(w, "%s# Full-width ioctl allowlist: TCGETS, TCGETS2, TIOCSCTTY, TIOCGPGRP, FIONREAD, FIONBIO, FIOCLEX.\n", indent)
 		}
 		if len(group.conditions) > 0 {
 			writeConditions(w, group.conditions, indent)

@@ -41,13 +41,18 @@ base:
               operation: Equal
               value: 1
       action: allow
-    # Full-width ioctl allowlist: TCGETS, TIOCSCTTY, TIOCGPGRP, FIONREAD, FIONBIO, FIOCLEX.
+    # Full-width ioctl allowlist: TCGETS, TCGETS2, TIOCSCTTY, TIOCGPGRP, FIONREAD, FIONBIO, FIOCLEX.
     - names_with_args:
         - name: ioctl
           arguments:
             - position: 1
               operation: Equal
               value: 21505
+        - name: ioctl
+          arguments:
+            - position: 1
+              operation: Equal
+              value: 2150388778
         - name: ioctl
           arguments:
             - position: 1

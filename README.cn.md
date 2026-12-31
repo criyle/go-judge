@@ -109,6 +109,7 @@ docker run -it --rm --privileged --shm-size=256m -p 127.0.0.1:5050:5050 --name=g
 - Output Limit Exceeded:
   - 超出 `pipeCollector` 限制
   - 或者超出 `-output-limit` 最大输出限制
+  - 写入管道的数据超过该方向的 `transferLimit`
 - File Error:
   - `copyIn` 指定文件不存在
   - 或者 `copyIn` 指定文件大小超出沙箱文件系统限制
@@ -116,6 +117,7 @@ docker run -it --rm --privileged --shm-size=256m -p 127.0.0.1:5050:5050 --name=g
 - Non Zero Exit Status: 程序用非 0 返回值退出
 - Signalled: 程序收到结束信号而退出（例如 `SIGSEGV`）
 - Dangerous Syscall: 程序调用了被 seccomp 过滤器拒绝的系统调用。Linux 默认启用内置过滤器。
+- Group Cancelled: 同组其他进程的管道输出超限，导致本进程被终止。
 - Internal Error:
   - 指定程序路径不存在
   - 或者容器创建失败（比如使用非特权 docker）

@@ -45,6 +45,9 @@ type Request struct {
 }
 
 type PipeMap struct {
+	TransferLimit   uint64    `json:"transferLimit,omitempty"`
+	Name            string    `json:"name,omitempty"`
+	Max             uint64    `json:"max,omitempty"`
 	In              PipeIndex `json:"in"`
 	Out             PipeIndex `json:"out"`
 	Proxy           bool      `json:"proxy,omitempty"`
@@ -57,6 +60,7 @@ type PipeIndex struct {
 }
 
 type Result struct {
+	ExitOrder  int               `json:"exitOrder"`
 	Status     string            `json:"status"`
 	ExitStatus int               `json:"exitStatus"`
 	Time       uint64            `json:"time"`

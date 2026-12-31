@@ -5,7 +5,7 @@ go 1.26.10
 require (
 	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/creack/pty v1.1.24
-	github.com/criyle/go-judge/pb v1.4.1
+	github.com/criyle/go-judge/pb v1.5.0
 	github.com/criyle/go-sandbox v0.15.0
 	github.com/criyle/go-seccomp v0.1.1
 	github.com/godbus/dbus/v5 v5.2.4

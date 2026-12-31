@@ -90,7 +90,8 @@ func convertPBStreamRequest(req *pb.Request) *model.Request {
 		ret.PipeMapping = append(ret.PipeMapping, model.PipeMap{
 			In:              convertPBStreamPipeIndex(p.GetIn()),
 			Out:             convertPBStreamPipeIndex(p.GetOut()),
-			Max:             int64(p.GetMax()),
+			Max:             p.GetMax(),
+			TransferLimit:   p.GetTransferLimit(),
 			Name:            p.GetName(),
 			Proxy:           p.GetProxy(),
 			DisableZeroCopy: p.GetDisableZeroCopy(),
@@ -168,6 +169,9 @@ func (e *execServer) ExecStream(es pb.Executor_ExecStreamServer) error {
 	if err := stream.Start(es.Context(), w, e.worker, e.srcPrefix, e.logger); err != nil {
 		if cause := es.Context().Err(); cause != nil {
 			return status.FromContextError(cause).Err()
+		}
+		if errors.Is(err, model.ErrInvalidPipeMapping) {
+			return status.Error(codes.InvalidArgument, err.Error())
 		}
 		return status.Error(codes.Internal, err.Error())
 	}

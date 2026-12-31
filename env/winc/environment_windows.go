@@ -192,14 +192,15 @@ func (e *Environment) Execve(ctx context.Context, param envexec.ExecveParam) (pr
 		hJob:     hJob,
 	}
 
-	// wait for ctx to terminate
-	go func() {
-		select {
-		case <-ctx.Done():
-			windows.TerminateJobObject(hJob, 1)
-		case <-done:
-		}
-	}()
+	// A job can still have children after the main process exits. For a
+	// pipe overflow, check termination of the main process separately so
+	// its own exit(1) is not mistaken for a successful job cancellation.
+	terminated := make(chan bool, 1)
+	stop := context.AfterFunc(ctx, func() {
+		killed := envexec.IsPipeOverflow(ctx) && windows.TerminateProcess(procSet.hProcess, 1) == nil
+		windows.TerminateJobObject(hJob, 1)
+		terminated <- killed
+	})
 
 	// wait for job object to finish
 	go func() {
@@ -208,6 +209,10 @@ func (e *Environment) Execve(ctx context.Context, param envexec.ExecveParam) (pr
 		defer windows.CloseHandle(hJob)
 		defer windows.CloseHandle(ioPort)
 		defer func() {
+			// Join any in-flight cancellation before releasing the handles.
+			if !stop() {
+				procSet.terminated = <-terminated
+			}
 			if procSet.finishedAt == 0 {
 				procSet.finishedAt = time.Since(monotonicStart).Nanoseconds()
 			}

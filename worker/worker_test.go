@@ -3,11 +3,31 @@ package worker
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/criyle/go-judge/envexec"
 	"github.com/criyle/go-judge/filestore"
 )
+
+func TestSingleCommandRejectsTransferLimit(t *testing.T) {
+	req := &Request{RequestID: "test", Cmd: []Cmd{{}}, PipeMapping: []PipeMap{{TransferLimit: 1}}}
+	res := (&worker{}).workDoCmd(t.Context(), req, "")
+	if res.Error == nil || !strings.Contains(res.Error.Error(), "pipeMapping[0]") || res.RequestID != req.RequestID {
+		t.Fatalf("unexpected response %+v", res)
+	}
+}
+
+func TestPipeTransferResult(t *testing.T) {
+	pipes := []PipeMap{{Name: "capture", TransferLimit: 1}}
+	if !preparePipeNames(pipes, 1)[0]["capture"] {
+		t.Fatal("missing copy from implicitly proxied pipe")
+	}
+	res := (&worker{}).convertResult(envexec.Result{Status: envexec.StatusOutputLimitExceeded, ExitOrder: -1}, Cmd{})
+	if res.Status != envexec.StatusOutputLimitExceeded || res.ExitOrder != -1 {
+		t.Fatalf("lost pipe limit result: %+v", res)
+	}
+}
 
 type failingFileStore struct{}
 

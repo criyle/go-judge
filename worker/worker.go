@@ -242,7 +242,7 @@ func (w *worker) workDoCmd(ctx context.Context, req *Request, cpuset string) Res
 
 	var rt Response
 	if len(req.Cmd) == 1 {
-		rt = w.workDoSingle(ctx, req.Cmd[0], cpuset)
+		rt = w.workDoSingle(ctx, req, cpuset)
 	} else {
 		rt = w.workDoGroup(ctx, req.Cmd, req.PipeMapping, cpuset)
 	}
@@ -254,7 +254,14 @@ func (w *worker) workDoCmd(ctx context.Context, req *Request, cpuset string) Res
 	return rt
 }
 
-func (w *worker) workDoSingle(ctx context.Context, rc Cmd, cpuset string) (rt Response) {
+func (w *worker) workDoSingle(ctx context.Context, req *Request, cpuset string) (rt Response) {
+	// Direct callers bypass request conversion and single commands ignore mappings.
+	for i, p := range req.PipeMapping {
+		if p.TransferLimit > 0 {
+			return Response{Error: fmt.Errorf("pipeMapping[%d] transferLimit requires multiple commands", i)}
+		}
+	}
+	rc := req.Cmd[0]
 	c, err := w.prepareCmd(rc, make(map[string]bool), cpuset)
 	if err != nil {
 		rt.Error = err
@@ -507,7 +514,7 @@ func preparePipeNames(pm []PipeMap, l int) []map[string]bool {
 		rt[i] = make(map[string]bool)
 	}
 	for _, p := range pm {
-		if p.Proxy && p.In.Index >= 0 && p.In.Index < l {
+		if (p.Proxy || p.TransferLimit > 0) && p.In.Index >= 0 && p.In.Index < l {
 			rt[p.In.Index][p.Name] = true
 		}
 	}

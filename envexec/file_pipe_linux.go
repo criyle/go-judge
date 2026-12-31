@@ -26,7 +26,16 @@ func getDevNull() *os.File {
 	return devNull
 }
 
-func pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {
+// Match the clock used by the Linux runner for Result.ExitTimeNS.
+func pipeOverflowTime() int64 {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
+		return 0
+	}
+	return ts.Nano()
+}
+
+func (*pipeTransfers) pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {
 	if p.Name == "" {
 		go runWithCPUAffinity(p.CPUSet, func() {
 			defer in2.Close()
@@ -72,18 +81,14 @@ func pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pi
 			sideFd := int(buffer.Fd())
 			discardFd := int(getDevNull().Fd())
 
-			limit := int(p.Limit)
-			totalProcessed := 0
+			remaining := p.Limit
 			dstBroken := false
 
 			for {
 				// Determine chunk size (Standard Linux pipe capacity is 64KB)
 				chunk := 64 * 1024
-				if name != "" && totalProcessed < limit {
-					remaining := limit - totalProcessed
-					if chunk > remaining {
-						chunk = remaining
-					}
+				if name != "" && remaining > 0 {
+					chunk = int(min(Size(chunk), remaining))
 					if !dstBroken {
 						n, err := unix.Tee(srcFd, dstFd, chunk, 0)
 						if err != nil {
@@ -95,7 +100,7 @@ func pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pi
 							if err != nil {
 								name = "" // Storage failed, stop future tee attempts
 							}
-							totalProcessed += int(n)
+							remaining -= Size(n)
 							continue
 						} else {
 							break // n == 0 (EOF)
@@ -109,7 +114,7 @@ func pipeProxyZeroCopy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pi
 							}
 							continue
 						}
-						totalProcessed += int(n)
+						remaining -= Size(n)
 						continue
 					}
 				}

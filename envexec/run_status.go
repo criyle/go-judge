@@ -34,6 +34,7 @@ const (
 
 	// internal error including: cgroup init failed, container failed, etc
 	StatusInternalError
+	StatusGroupCancelled
 )
 
 var statusToString = []string{
@@ -51,6 +52,7 @@ var statusToString = []string{
 	"Judgement Failed",
 	"Invalid Interaction",
 	"Internal Error",
+	"Group Cancelled",
 }
 
 // stringToStatus map string to corresponding Status

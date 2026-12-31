@@ -105,6 +105,7 @@ Download `go-judge-shell` from [Release](https://github.com/criyle/go-judge/rele
 - Output Limit Exceeded:
   - Program output more than pipeCollector limits
   - Or, program output more than output-limit
+  - A command exceeded `transferLimit` on an outgoing pipe.
 - File Error:
   - CopyIn file is not existed
   - Or, CopyIn file too large for container file system
@@ -112,6 +113,7 @@ Download `go-judge-shell` from [Release](https://github.com/criyle/go-judge/rele
 - Non Zero Exit Status: Program exited with non 0 status code within time & memory limits
 - Signalled: Program exited with signal (e.g. `SIGSEGV`)
 - Dangerous Syscall: The program attempted a syscall denied by seccomp. Linux uses the built-in filter by default.
+- Group Cancelled: Another command exceeded a pipe transfer limit and caused this process to be terminated.
 - Internal Error:
   - Program is not exist
   - Or, container create not successful (e.g. not privileged docker)

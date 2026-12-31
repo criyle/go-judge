@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 
 	"github.com/creack/pty"
@@ -110,7 +111,7 @@ func prepareCmdFdTTY(c *Cmd, count int, newStoreFile NewStoreFile) (f []*os.File
 			if err != nil {
 				return nil, nil, fmt.Errorf("tty: create store file: %w", err)
 			}
-			pipeToCollect = append(pipeToCollect, pipeCollector{done, buf, t.Limit, t.Name, true})
+			pipeToCollect = append(pipeToCollect, pipeCollector{done: done, buffer: buf, limit: t.Limit, name: t.Name, storage: true})
 
 			sf.Acquire()
 			go func() {
@@ -242,12 +243,12 @@ func prepareCmdFdNoTty(c *Cmd, count int, newFileStore NewStoreFile) (f []*os.Fi
 				return nil, fmt.Errorf("pipe: create: %w", err)
 			}
 			cf[t.Name] = b.W
-			pipeToCollect = append(pipeToCollect, pipeCollector{b.Done, b.Buffer, t.Limit, t.Name, true})
+			pipeToCollect = append(pipeToCollect, pipeCollector{done: b.Done, buffer: b.Buffer, limit: t.Limit, name: t.Name, storage: true})
 			return b.W, nil
 		} else {
 			res := batchMap[t.Name]
 			cf[t.Name] = res.writePart
-			pipeToCollect = append(pipeToCollect, pipeCollector{closedChan, res.readPart, t.Limit, t.Name, false})
+			pipeToCollect = append(pipeToCollect, pipeCollector{done: closedChan, buffer: res.readPart, limit: t.Limit, name: t.Name})
 			delete(batchMap, t.Name)
 			return res.writePart, nil
 		}
@@ -315,7 +316,7 @@ func prepareCmdFdNoTty(c *Cmd, count int, newFileStore NewStoreFile) (f []*os.Fi
 }
 
 // prepareFd returns fds, pipeToCollect fileToClose, error
-func prepareFds(r *Group, newStoreFile NewStoreFile) (f [][]*os.File, p [][]pipeCollector, err error) {
+func prepareFds(r *Group, newStoreFile NewStoreFile, transfers *pipeTransfers) (f [][]*os.File, p [][]pipeCollector, err error) {
 	// prepare fd count
 	fdCount, err := countFd(r)
 	if err != nil {
@@ -344,14 +345,14 @@ func prepareFds(r *Group, newStoreFile NewStoreFile) (f [][]*os.File, p [][]pipe
 	}
 
 	// prepare pipes
-	for _, p := range r.Pipes {
+	for i, p := range r.Pipes {
 		if files[p.Out.Index][p.Out.Fd] != nil {
 			return nil, nil, fmt.Errorf("pipe: mapping to existing file descriptor: out %d/%d", p.Out.Index, p.Out.Fd)
 		}
 		if files[p.In.Index][p.In.Fd] != nil {
 			return nil, nil, fmt.Errorf("pipe: mapping to existing file descriptor: in %d/%d", p.In.Index, p.In.Fd)
 		}
-		out, in, pc, err := pipe(p, newStoreFile)
+		out, in, pc, err := transfers.connect(i, p, newStoreFile)
 		if err != nil {
 			return nil, nil, fmt.Errorf("pipe: create: %w", err)
 		}
@@ -360,6 +361,9 @@ func prepareFds(r *Group, newStoreFile NewStoreFile) (f [][]*os.File, p [][]pipe
 
 		if pc != nil {
 			pipeToCollect[p.In.Index] = append(pipeToCollect[p.In.Index], *pc)
+			if p.TransferLimit > 0 {
+				transfers.collectors = append(transfers.collectors, *pc)
+			}
 		}
 	}
 
@@ -380,9 +384,15 @@ func countFd(r *Group) ([]int, error) {
 		fdCount[i] = len(c.Files)
 	}
 	for _, pi := range r.Pipes {
+		if pi.TransferLimit > 0 && pi.In == pi.Out {
+			return nil, fmt.Errorf("pipe: identical input and output descriptor %v", pi.In)
+		}
 		for _, p := range []PipeIndex{pi.In, pi.Out} {
 			if p.Index < 0 || p.Index >= len(r.Cmd) {
 				return nil, fmt.Errorf("pipe: index out of range %v", p.Index)
+			}
+			if p.Fd < 0 {
+				return nil, fmt.Errorf("pipe: negative fd %d", p.Fd)
 			}
 			if p.Fd < len(r.Cmd[p.Index].Files) && r.Cmd[p.Index].Files[p.Fd] != nil {
 				return nil, fmt.Errorf("pipe: fd already occupied %v %v", p.Index, p.Fd)
@@ -395,89 +405,49 @@ func countFd(r *Group) ([]int, error) {
 	return fdCount, nil
 }
 
-func pipe(p Pipe, newStoreFile NewStoreFile) (out *os.File, in *os.File, pc *pipeCollector, err error) {
-	if p.Proxy {
-		out1, in1, out2, in2, err := pipe2()
+// connect sets up each mapping once. Only a positive transfer limit
+// needs a counting relay, regardless of the requested proxy mode.
+func (t *pipeTransfers) connect(index int, p Pipe, newStoreFile NewStoreFile) (*os.File, *os.File, *pipeCollector, error) {
+	if !p.Proxy && p.TransferLimit == 0 {
+		out, in, err := t.openPipe()
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("pipe: create: %w", err)
 		}
-		var buffer *os.File
-		if p.Name != "" {
-			buffer, err = newStoreFile()
-			if err != nil {
-				closeFiles(out1, in1, out2, in2)
-				return nil, nil, nil, fmt.Errorf("pipe: create store file: %w", err)
-			}
-		}
-		if p.DisableZeroCopy {
-			pc = pipeProxy(p, out1, in2, buffer)
-		} else {
-			pc = pipeProxyZeroCopy(p, out1, in2, buffer)
-		}
-		return out2, in1, pc, nil
+		return out, in, nil, nil
 	}
-
-	out, in, err = os.Pipe()
+	out1, in1, out2, in2, err := t.pipe2()
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("pipe: create: %w", err)
 	}
-	return out, in, nil, nil
+	var buffer *os.File
+	if p.Name != "" {
+		// File sizes are signed even though the wire limit is unsigned.
+		p.Limit = min(p.Limit, math.MaxInt64)
+		buffer, err = newStoreFile()
+		if err != nil {
+			closeFiles(out1, in1, out2, in2)
+			return nil, nil, nil, fmt.Errorf("pipe: create store file: %w", err)
+		}
+	}
+	var pc *pipeCollector
+	if p.TransferLimit > 0 || p.DisableZeroCopy {
+		pc = t.pipeProxy(index, p, out1, in2, buffer)
+	} else {
+		pc = t.pipeProxyZeroCopy(p, out1, in2, buffer)
+	}
+	return out2, in1, pc, nil
 }
 
-func pipe2() (out1 *os.File, in1 *os.File, out2 *os.File, in2 *os.File, err error) {
-	out1, in1, err = os.Pipe()
+func (t *pipeTransfers) pipe2() (out1 *os.File, in1 *os.File, out2 *os.File, in2 *os.File, err error) {
+	out1, in1, err = t.openPipe()
 	if err != nil {
 		return
 	}
-	out2, in2, err = os.Pipe()
+	out2, in2, err = t.openPipe()
 	if err != nil {
 		out1.Close()
 		in1.Close()
 		return
 	}
 	return
-}
-
-func pipeProxy(p Pipe, out1 *os.File, in2 *os.File, buffer *os.File) *pipeCollector {
-	copyAndClose := func() {
-		io.Copy(in2, out1)
-		in2.Close()
-		io.Copy(io.Discard, out1)
-		out1.Close()
-	}
-
-	// if no name, simply copy data
-	if p.Name == "" {
-		go runWithCPUAffinity(p.CPUSet, copyAndClose)
-		return nil
-	}
-
-	done := make(chan struct{})
-	limit := p.Limit
-
-	// out1 -> in2
-	go func() {
-		runWithCPUAffinity(p.CPUSet, func() {
-			// copy with limit
-			lr := io.LimitReader(out1, int64(limit))
-			r := io.TeeReader(lr, buffer)
-
-			n, _ := io.Copy(in2, r)
-			if n < int64(limit) {
-				io.Copy(buffer, lr)
-			}
-			close(done)
-
-			// copy without limit
-			copyAndClose()
-		})
-	}()
-
-	return &pipeCollector{
-		done:    done,
-		buffer:  buffer,
-		limit:   p.Limit,
-		name:    p.Name,
-		storage: true,
-	}
 }

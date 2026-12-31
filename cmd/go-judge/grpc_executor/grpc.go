@@ -210,7 +210,7 @@ func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, e
 	req = &worker.Request{
 		RequestID:   r.GetRequestID(),
 		Cmd:         make([]worker.Cmd, 0, len(r.GetCmd())),
-		PipeMapping: make([]worker.PipeMap, 0, len(r.GetPipeMapping())),
+		PipeMapping: make([]worker.PipeMap, len(r.GetPipeMapping())),
 	}
 	for _, c := range r.GetCmd() {
 		cm, err := convertPBCmd(c, srcPrefix)
@@ -219,20 +219,24 @@ func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, e
 		}
 		req.Cmd = append(req.Cmd, cm)
 	}
-	for _, p := range r.GetPipeMapping() {
-		pm := convertPBPipeMap(p)
-		req.PipeMapping = append(req.PipeMapping, pm)
+	for i, p := range r.GetPipeMapping() {
+		req.PipeMapping[i] = convertPBPipeMap(p)
+		if err := model.ValidateTransferLimit(req.PipeMapping[i], i, len(req.Cmd)); err != nil {
+			return nil, err
+		}
 	}
 	return req, nil
 }
 
 func convertPBPipeMap(p *pb.Request_PipeMap) worker.PipeMap {
 	return worker.PipeMap{
-		In:    convertPBPipeIndex(p.GetIn()),
-		Out:   convertPBPipeIndex(p.GetOut()),
-		Proxy: p.GetProxy(),
-		Name:  p.GetName(),
-		Limit: worker.Size(p.GetMax()),
+		In:              convertPBPipeIndex(p.GetIn()),
+		Out:             convertPBPipeIndex(p.GetOut()),
+		Proxy:           p.GetProxy(),
+		Name:            p.GetName(),
+		Limit:           worker.Size(p.GetMax()),
+		TransferLimit:   worker.Size(p.GetTransferLimit()),
+		DisableZeroCopy: p.GetDisableZeroCopy(),
 	}
 }
 

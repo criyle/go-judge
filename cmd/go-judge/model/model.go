@@ -73,9 +73,10 @@ type PipeMap struct {
 	In              PipeIndex `json:"in"`
 	Out             PipeIndex `json:"out"`
 	Name            string    `json:"name"`
-	Max             int64     `json:"max"`
+	Max             uint64     `json:"max"`
 	Proxy           bool      `json:"proxy"`
 	DisableZeroCopy bool      `json:"disableZeroCopy"`
+	TransferLimit   uint64    `json:"transferLimit,omitempty"`
 }
 
 // Request defines single worker request
@@ -213,12 +214,32 @@ func ConvertResponse(r worker.Response, mmap bool) (Response, error) {
 	return ret, nil
 }
 
+// ErrInvalidPipeMapping distinguishes invalid pipe configuration from unrelated
+// stream conversion failures, which retain their existing transport status.
+var ErrInvalidPipeMapping = errors.New("invalid pipe mapping")
+
+// ValidateTransferLimit checks positive limits at the request boundary.
+func ValidateTransferLimit(p worker.PipeMap, i, commands int) error {
+	if p.TransferLimit == 0 {
+		return nil
+	}
+	if commands < 2 || p.In == p.Out {
+		return fmt.Errorf("%w: pipeMapping[%d] transferLimit requires two commands and distinct endpoints", ErrInvalidPipeMapping, i)
+	}
+	for _, end := range [...]worker.PipeIndex{p.In, p.Out} {
+		if end.Index < 0 || end.Index >= commands || end.Fd < 0 {
+			return fmt.Errorf("%w: pipeMapping[%d] endpoint %d/%d", ErrInvalidPipeMapping, i, end.Index, end.Fd)
+		}
+	}
+	return nil
+}
+
 // ConvertRequest converts json request into worker request
 func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 	req := &worker.Request{
 		RequestID:   r.RequestID,
 		Cmd:         make([]worker.Cmd, 0, len(r.Cmd)),
-		PipeMapping: make([]worker.PipeMap, 0, len(r.PipeMapping)),
+		PipeMapping: make([]worker.PipeMap, len(r.PipeMapping)),
 	}
 	for _, c := range r.Cmd {
 		wc, err := convertCmd(c, srcPrefix)
@@ -227,8 +248,11 @@ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 		}
 		req.Cmd = append(req.Cmd, wc)
 	}
-	for _, p := range r.PipeMapping {
-		req.PipeMapping = append(req.PipeMapping, convertPipe(p))
+	for i := range r.PipeMapping {
+		req.PipeMapping[i] = convertPipe(r.PipeMapping[i])
+		if err := ValidateTransferLimit(req.PipeMapping[i], i, len(req.Cmd)); err != nil {
+			return nil, err
+		}
 	}
 	return req, nil
 }
@@ -275,6 +299,7 @@ func convertPipe(p PipeMap) worker.PipeMap {
 		Proxy:           p.Proxy,
 		Name:            p.Name,
 		Limit:           worker.Size(p.Max),
+		TransferLimit:   worker.Size(p.TransferLimit),
 		DisableZeroCopy: p.DisableZeroCopy,
 	}
 }

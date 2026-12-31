@@ -32,6 +32,30 @@ func (m *mockWorker) Submit(_ context.Context, req *worker.Request) worker.Respo
 	return worker.Response{RequestID: req.RequestID, Results: []worker.Result{m.Result}, Error: m.Error}
 }
 
+func TestHandleRunPipeLimits(t *testing.T) {
+	router := http.NewServeMux()
+	NewCmdHandle(&mockWorker{}, nil, zaptest.NewLogger(t)).Register(router)
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"cmd":[{},{}],"pipeMapping":[{"out":{"index":1},"max":-1}]}`, http.StatusBadRequest},
+		{`{"cmd":[{},{}],"pipeMapping":[{"out":{"index":1},"max":18446744073709551615}]}`, http.StatusOK},
+		{`{"cmd":[{}],"pipeMapping":[{"transferLimit":0}]}`, http.StatusOK},
+		{`{"cmd":[{},{}],"pipeMapping":[{"in":{"fd":-1},"transferLimit":1}]}`, http.StatusBadRequest},
+		{`{"cmd":[{},{}],"pipeMapping":[{"out":{"index":2},"transferLimit":1}]}`, http.StatusBadRequest},
+		{`{"cmd":[{}],"pipeMapping":[{"in":{"fd":1},"transferLimit":1}]}`, http.StatusBadRequest},
+		{`{"cmd":[{},{}],"pipeMapping":[{"in":{"index":1},"out":{"index":1},"transferLimit":1}]}`, http.StatusBadRequest},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/run", bytes.NewBufferString(tc.body))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.body, rec.Code, tc.want)
+		}
+	}
+}
+
 func TestHandleRunMissingFileReturnsNotFound(t *testing.T) {
 	router := http.NewServeMux()
 	cmdHandle := NewCmdHandle(&mockWorker{}, nil, zaptest.NewLogger(t))

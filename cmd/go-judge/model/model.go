@@ -127,8 +127,6 @@ type Result struct {
 	FileIDs    map[string]string `json:"fileIds,omitempty"`
 	FileError  []FileError       `json:"fileError,omitempty"`
 
-	TerminationReason string `json:"terminationReason,omitempty"`
-
 	files []string
 	Buffs map[string][]byte `json:"-"`
 }
@@ -274,8 +272,6 @@ func convertResult(r worker.Result, mmap bool) (Result, error) {
 		ProcPeak:   r.ProcPeak,
 		FileIDs:    r.FileIDs,
 		FileError:  r.FileError,
-
-		TerminationReason: r.TerminationReason,
 	}
 	if r.Files != nil {
 		res.Files = make(map[string]string)

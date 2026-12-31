@@ -338,7 +338,6 @@ func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, cpuset
 		if idle != nil && context.Cause(ctx) == errIdleLimit && res.ExitStatus == int(syscall.SIGKILL) &&
 			(res.Status == envexec.StatusSignalled || res.Status == envexec.StatusTimeLimitExceeded) && res.Time <= rc[i].CPULimit {
 			res.Status = envexec.StatusIdlenessLimitExceeded
-			res.TerminationReason = "idleLimit"
 		}
 		rts = append(rts, res)
 	}

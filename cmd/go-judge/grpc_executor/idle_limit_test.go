@@ -137,18 +137,17 @@ func TestExecStreamRejectsIdleLimitBeforeIO(t *testing.T) {
 
 func TestIdleResult(t *testing.T) {
 	res, err := model.ConvertResponse(worker.Response{Results: []worker.Result{
-		{Status: envexec.StatusIdlenessLimitExceeded, TerminationReason: "idleLimit"},
+		{Status: envexec.StatusIdlenessLimitExceeded},
 	}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	data, err := json.Marshal(res.Results[0])
-	if err != nil || !bytes.Contains(data, []byte(`"status":"Idleness Limit Exceeded"`)) ||
-		!bytes.Contains(data, []byte(`"terminationReason":"idleLimit"`)) {
+	if err != nil || !bytes.Contains(data, []byte(`"status":"Idleness Limit Exceeded"`)) {
 		t.Fatalf("unexpected response %s, %v", data, err)
 	}
 	rpc, err := convertPBResult(res.Results[0])
-	if err != nil || rpc.GetStatus() != pb.Response_Result_IdlenessLimitExceeded || rpc.GetTerminationReason() != "idleLimit" {
+	if err != nil || rpc.GetStatus() != pb.Response_Result_IdlenessLimitExceeded {
 		t.Fatalf("unexpected gRPC result %v, %v", rpc, err)
 	}
 }

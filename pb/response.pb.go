@@ -339,21 +339,20 @@ func (b0 Response_FileError_builder) Build() *Response_FileError {
 }
 
 type Response_Result struct {
-	state                        protoimpl.MessageState     `protogen:"opaque.v1"`
-	xxx_hidden_Status            Response_Result_StatusType `protobuf:"varint,1,opt,name=status,enum=pb.Response_Result_StatusType"`
-	xxx_hidden_ExitStatus        int32                      `protobuf:"varint,2,opt,name=exitStatus"`
-	xxx_hidden_Error             string                     `protobuf:"bytes,3,opt,name=error"`
-	xxx_hidden_Time              uint64                     `protobuf:"varint,4,opt,name=time"`
-	xxx_hidden_RunTime           uint64                     `protobuf:"varint,8,opt,name=runTime"`
-	xxx_hidden_ProcPeak          uint64                     `protobuf:"varint,10,opt,name=procPeak"`
-	xxx_hidden_Memory            uint64                     `protobuf:"varint,5,opt,name=memory"`
-	xxx_hidden_Files             map[string][]byte          `protobuf:"bytes,6,rep,name=files" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	xxx_hidden_FileIDs           map[string]string          `protobuf:"bytes,7,rep,name=fileIDs" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	xxx_hidden_FileError         *[]*Response_FileError     `protobuf:"bytes,9,rep,name=fileError"`
-	xxx_hidden_ExitOrder         int32                      `protobuf:"varint,11,opt,name=exitOrder"`
-	xxx_hidden_TerminationReason string                     `protobuf:"bytes,12,opt,name=terminationReason"`
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	state                 protoimpl.MessageState     `protogen:"opaque.v1"`
+	xxx_hidden_Status     Response_Result_StatusType `protobuf:"varint,1,opt,name=status,enum=pb.Response_Result_StatusType"`
+	xxx_hidden_ExitStatus int32                      `protobuf:"varint,2,opt,name=exitStatus"`
+	xxx_hidden_Error      string                     `protobuf:"bytes,3,opt,name=error"`
+	xxx_hidden_Time       uint64                     `protobuf:"varint,4,opt,name=time"`
+	xxx_hidden_RunTime    uint64                     `protobuf:"varint,8,opt,name=runTime"`
+	xxx_hidden_ProcPeak   uint64                     `protobuf:"varint,10,opt,name=procPeak"`
+	xxx_hidden_Memory     uint64                     `protobuf:"varint,5,opt,name=memory"`
+	xxx_hidden_Files      map[string][]byte          `protobuf:"bytes,6,rep,name=files" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_FileIDs    map[string]string          `protobuf:"bytes,7,rep,name=fileIDs" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_FileError  *[]*Response_FileError     `protobuf:"bytes,9,rep,name=fileError"`
+	xxx_hidden_ExitOrder  int32                      `protobuf:"varint,11,opt,name=exitOrder"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *Response_Result) Reset() {
@@ -460,13 +459,6 @@ func (x *Response_Result) GetExitOrder() int32 {
 	return 0
 }
 
-func (x *Response_Result) GetTerminationReason() string {
-	if x != nil {
-		return x.xxx_hidden_TerminationReason
-	}
-	return ""
-}
-
 func (x *Response_Result) SetStatus(v Response_Result_StatusType) {
 	x.xxx_hidden_Status = v
 }
@@ -511,10 +503,6 @@ func (x *Response_Result) SetExitOrder(v int32) {
 	x.xxx_hidden_ExitOrder = v
 }
 
-func (x *Response_Result) SetTerminationReason(v string) {
-	x.xxx_hidden_TerminationReason = v
-}
-
 type Response_Result_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -529,8 +517,7 @@ type Response_Result_builder struct {
 	FileIDs    map[string]string
 	FileError  []*Response_FileError
 	// 1-based completion order within a grouped run; zero means unknown.
-	ExitOrder         int32
-	TerminationReason string
+	ExitOrder int32
 }
 
 func (b0 Response_Result_builder) Build() *Response_Result {
@@ -548,7 +535,6 @@ func (b0 Response_Result_builder) Build() *Response_Result {
 	x.xxx_hidden_FileIDs = b.FileIDs
 	x.xxx_hidden_FileError = &b.FileError
 	x.xxx_hidden_ExitOrder = b.ExitOrder
-	x.xxx_hidden_TerminationReason = b.TerminationReason
 	return m0
 }
 
@@ -556,7 +542,7 @@ var File_response_proto protoreflect.FileDescriptor
 
 const file_response_proto_rawDesc = "" +
 	"\n" +
-	"\x0eresponse.proto\x12\x02pb\x1a!google/protobuf/go_features.proto\"\xcd\n" +
+	"\x0eresponse.proto\x12\x02pb\x1a!google/protobuf/go_features.proto\"\x9f\n" +
 	"\n" +
 	"\bResponse\x12\x1c\n" +
 	"\trequestID\x18\x01 \x01(\tR\trequestID\x12-\n" +
@@ -576,7 +562,7 @@ const file_response_proto_rawDesc = "" +
 	"\x11CopyOutCreateFile\x10\x06\x12\x16\n" +
 	"\x12CopyOutCopyContent\x10\a\x12\x17\n" +
 	"\x13CollectSizeExceeded\x10\b\x12\v\n" +
-	"\aSymlink\x10\t\x1a\x82\a\n" +
+	"\aSymlink\x10\t\x1a\xd4\x06\n" +
 	"\x06Result\x126\n" +
 	"\x06status\x18\x01 \x01(\x0e2\x1e.pb.Response.Result.StatusTypeR\x06status\x12\x1e\n" +
 	"\n" +
@@ -591,8 +577,7 @@ const file_response_proto_rawDesc = "" +
 	"\x05files\x18\x06 \x03(\v2\x1e.pb.Response.Result.FilesEntryR\x05files\x12:\n" +
 	"\afileIDs\x18\a \x03(\v2 .pb.Response.Result.FileIDsEntryR\afileIDs\x124\n" +
 	"\tfileError\x18\t \x03(\v2\x16.pb.Response.FileErrorR\tfileError\x12\x1c\n" +
-	"\texitOrder\x18\v \x01(\x05R\texitOrder\x12,\n" +
-	"\x11terminationReason\x18\f \x01(\tR\x11terminationReason\x1a8\n" +
+	"\texitOrder\x18\v \x01(\x05R\texitOrder\x1a8\n" +
 	"\n" +
 	"FilesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +

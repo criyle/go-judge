@@ -165,8 +165,6 @@ func convertPBResult(r model.Result) (*pb.Response_Result, error) {
 		Files:      r.Buffs,
 		FileIDs:    r.FileIDs,
 		FileError:  convertPBFileError(r.FileError),
-
-		TerminationReason: r.TerminationReason,
 	}.Build(), nil
 }
 

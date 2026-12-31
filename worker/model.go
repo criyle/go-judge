@@ -67,8 +67,6 @@ type Result struct {
 	Files      map[string]*os.File
 	FileIDs    map[string]string
 	FileError  []FileError
-
-	TerminationReason string
 }
 
 // Response defines worker response for single request

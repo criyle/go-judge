@@ -135,3 +135,9 @@ type pipeOverflow struct {
 }
 
 func (*pipeOverflow) Error() string { return "pipe transfer limit exceeded" }
+
+// IsPipeOverflow reports whether a pipe transfer limit cancelled ctx.
+func IsPipeOverflow(ctx context.Context) bool {
+	_, ok := context.Cause(ctx).(*pipeOverflow)
+	return ok
+}

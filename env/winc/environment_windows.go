@@ -192,14 +192,14 @@ func (e *Environment) Execve(ctx context.Context, param envexec.ExecveParam) (pr
 		hJob:     hJob,
 	}
 
-	// A child may still be running after the main process exits. Always
-	// terminate the job, but only attribute the exit to cancellation if
-	// the main process was still running when we requested termination.
+	// A job can still have children after the main process exits. For a
+	// pipe overflow, check termination of the main process separately so
+	// its own exit(1) is not mistaken for a successful job cancellation.
 	terminated := make(chan bool, 1)
 	stop := context.AfterFunc(ctx, func() {
-		state, err := windows.WaitForSingleObject(procSet.hProcess, 0)
-		killed := windows.TerminateJobObject(hJob, 1) == nil
-		terminated <- killed && err == nil && state == uint32(windows.WAIT_TIMEOUT)
+		killed := envexec.IsPipeOverflow(ctx) && windows.TerminateProcess(procSet.hProcess, 1) == nil
+		windows.TerminateJobObject(hJob, 1)
+		terminated <- killed
 	})
 
 	// wait for job object to finish

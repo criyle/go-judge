@@ -3,6 +3,7 @@ package envexec
 import (
 	"context"
 	"os"
+	"syscall"
 
 	"github.com/criyle/go-sandbox/runner"
 )
@@ -36,7 +37,7 @@ func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector, 
 	}
 
 	// run cmd and wait for result
-	rt := runSingleWait(pc, m, c, fds, onExit)
+	rt, pipeCancelled := runSingleWait(pc, m, c, fds, onExit)
 
 	// collect result
 	files, fe, err := copyOutAndCollect(m, c, ptc, newStoreFile)
@@ -66,6 +67,10 @@ func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector, 
 			result.Error = fe[0].Message
 		}
 	}
+	// Only a cancellation kill is collateral. Preserve faults and local limits.
+	if pipeCancelled {
+		result.Status = StatusGroupCancelled
+	}
 	if result.Time > c.TimeLimit {
 		result.Status = StatusTimeLimitExceeded
 	}
@@ -82,34 +87,46 @@ func runSingleCopyIn(m Environment, copyInFiles map[string]File) ([]FileError, e
 	return copyIn(m, copyInFiles)
 }
 
-func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, onExit func(int64)) RunnerResult {
+func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, onExit func(int64)) (RunnerResult, bool) {
 	// start the cmd (they will be canceled in other goroutines)
 	ctx, cancel := context.WithCancel(pc)
 	defer cancel()
 
 	process, err := runSingleExecve(ctx, m, c, fds)
+	closeFiles(fds...)
 	if err != nil {
 		return runner.Result{
 			Status: runner.StatusRunnerError,
 			Error:  err.Error(),
-		}
+		}, false
 	}
 
 	// starts waiter to periodically check cpu usage
-	c.Waiter(ctx, process)
-	// cancel the process as waiter exits
+	timedOut := c.Waiter(ctx, process)
+	// Freeze the per-process cause before Result waits for cleanup. A later
+	// overflow in another command must not relabel an independent timeout.
 	cancel()
+	overflow, _ := context.Cause(ctx).(*pipeOverflow)
 
 	result := process.Result()
 	if onExit != nil {
 		onExit(process.FinishedAt())
 	}
-	return result
+	// The process may have exited before cancellation even if its waiter
+	// only observed completion afterwards.
+	if overflow == nil || timedOut || (result.ExitTimeNS > 0 && result.ExitTimeNS <= overflow.at) {
+		return result, false
+	}
+	// Some backends terminate a job without delivering a POSIX signal.
+	if p, ok := process.(interface{ TerminatedByContext() bool }); ok {
+		return result, result.Status == runner.StatusNonzeroExitStatus && p.TerminatedByContext()
+	}
+	killed := result.ExitStatus == int(syscall.SIGKILL) &&
+		(result.Status == runner.StatusTimeLimitExceeded || result.Status == runner.StatusSignalled)
+	return result, killed
 }
 
 func runSingleExecve(ctx context.Context, m Environment, c *Cmd, fds []*os.File) (Process, error) {
-	defer closeFiles(fds...)
-
 	extraMemoryLimit := c.ExtraMemoryLimit
 	if extraMemoryLimit == 0 {
 		extraMemoryLimit = defaultExtraMemoryLimit

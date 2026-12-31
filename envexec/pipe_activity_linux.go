@@ -11,14 +11,6 @@ import (
 // open. All mappings in the group share a single nonblocking event queue.
 type PipeActivity struct{ fd int }
 
-func idleTime() int64 {
-	var ts unix.Timespec
-	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
-		return 0
-	}
-	return ts.Nano()
-}
-
 func (a *PipeActivity) open() error {
 	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
 	if err == nil {

@@ -1,16 +1,16 @@
 package restexecutor
 
 import (
-	"fmt"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 
+	"github.com/criyle/go-judge/cmd/internal/httpapi"
 	"github.com/criyle/go-judge/envexec"
 	"github.com/criyle/go-judge/filestore"
-	"github.com/gin-gonic/gin"
 )
 
 type fileHandle struct {
@@ -24,110 +24,82 @@ func NewFileHandle(fs filestore.FileStore) Register {
 	}
 }
 
-func (f *fileHandle) Register(r *gin.Engine) {
+func (f *fileHandle) Register(r *http.ServeMux) {
 	// File handle
-	r.GET("/file", f.fileGet)
-	r.POST("/file", f.filePost)
-	r.GET("/file/:fid", f.fileIDGet)
-	r.DELETE("/file/:fid", f.fileIDDelete)
+	r.HandleFunc("GET /file", f.fileGet)
+	r.HandleFunc("POST /file", f.filePost)
+	r.HandleFunc("GET /file/{fid}", f.fileIDGet)
+	r.HandleFunc("DELETE /file/{fid}", f.fileIDDelete)
 }
 
-func (f *fileHandle) fileGet(c *gin.Context) {
+func (f *fileHandle) fileGet(w http.ResponseWriter, req *http.Request) {
 	ids := f.fs.List()
-	c.JSON(http.StatusOK, ids)
+	writeJSON(w, http.StatusOK, ids)
 }
 
-func (f *fileHandle) filePost(c *gin.Context) {
-	fh, err := c.FormFile("file")
-	if err != nil {
-		c.AbortWithError(http.StatusBadRequest, err)
-		return
-	}
-
-	fi, err := fh.Open()
-	if err != nil {
-		c.AbortWithError(http.StatusInternalServerError, err)
-		return
-	}
-	defer fi.Close()
-	sf, err := f.fs.New()
-	if err != nil {
-		c.AbortWithError(http.StatusInternalServerError, err)
-		return
-	}
-	defer sf.Close()
+func (f *fileHandle) filePost(w http.ResponseWriter, req *http.Request) {
+	var name, path string
+	committed := false
 	defer func() {
-		if c.IsAborted() {
-			os.Remove(sf.Name())
+		if !committed && path != "" {
+			os.Remove(path)
 		}
 	}()
-
-	if _, err := sf.ReadFrom(fi); err != nil {
-		c.AbortWithError(http.StatusInternalServerError, err)
+	err := httpapi.Upload(req, func(filename string, src io.Reader) error {
+		sf, err := f.fs.New()
+		if err != nil {
+			return err
+		}
+		name, path = filename, sf.Name()
+		_, err = io.Copy(sf, src)
+		return errors.Join(err, sf.Close())
+	})
+	if errors.Is(err, httpapi.ErrInvalidUpload) {
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	id, err := f.fs.Add(fh.Filename, sf.Name())
 	if err != nil {
-		c.AbortWithError(http.StatusInternalServerError, err)
+		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	c.JSON(http.StatusOK, id)
+	id, err := f.fs.Add(name, path)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	committed = true
+	writeJSON(w, http.StatusOK, id)
 }
 
-func (f *fileHandle) fileIDGet(c *gin.Context) {
-	type fileURI struct {
-		FileID string `uri:"fid"`
-	}
-	var uri fileURI
-	if err := c.ShouldBindUri(&uri); err != nil {
-		c.AbortWithError(http.StatusBadRequest, err)
-		return
-	}
-
-	name, file := f.fs.Get(uri.FileID)
+func (f *fileHandle) fileIDGet(w http.ResponseWriter, req *http.Request) {
+	name, file := f.fs.Get(req.PathValue("fid"))
 	if file == nil {
-		c.AbortWithStatus(http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	typ := mime.TypeByExtension(filepath.Ext(name))
-	c.Header("Content-Type", typ)
-
-	fi, ok := file.(*envexec.FileInput) // fast path
-	if ok {
-		c.FileAttachment(fi.Path, name)
+	if typ := mime.TypeByExtension(filepath.Ext(name)); typ != "" {
+		w.Header().Set("Content-Type", typ)
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	if fi, ok := file.(*envexec.FileInput); ok {
+		http.ServeFile(w, req, fi.Path)
 		return
 	}
-
 	r, err := envexec.FileToReader(file)
 	if err != nil {
-		c.AbortWithError(http.StatusInternalServerError, err)
+		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
 	defer r.Close()
-
-	content, err := io.ReadAll(r)
-	if err != nil {
-		c.AbortWithError(http.StatusInternalServerError, err)
-		return
+	if _, err := io.Copy(w, r); err != nil {
+		panic(http.ErrAbortHandler)
 	}
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", name))
-	c.Data(http.StatusOK, typ, content)
 }
 
-func (f *fileHandle) fileIDDelete(c *gin.Context) {
-	type fileURI struct {
-		FileID string `uri:"fid"`
-	}
-	var uri fileURI
-	if err := c.ShouldBindUri(&uri); err != nil {
-		c.AbortWithError(http.StatusBadRequest, err)
+func (f *fileHandle) fileIDDelete(w http.ResponseWriter, req *http.Request) {
+	if !f.fs.Remove(req.PathValue("fid")) {
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-
-	ok := f.fs.Remove(uri.FileID)
-	if !ok {
-		c.AbortWithStatus(http.StatusNotFound)
-		return
-	}
-	c.Status(http.StatusOK)
+	w.WriteHeader(http.StatusOK)
 }

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -14,6 +15,15 @@ import (
 )
 
 const maxWaiting = 512
+
+var (
+	// ErrNotStarted indicates that Submit was called before Start.
+	ErrNotStarted = errors.New("worker is not started")
+	// ErrShuttingDown indicates that the worker has begun shutting down.
+	ErrShuttingDown = errors.New("worker is shutting down")
+	// ErrQueueFull indicates that the batch queue cannot accept another request.
+	ErrQueueFull = errors.New("worker queue is full")
+)
 
 // EnvironmentPool defines pools for environment to be used to execute commands
 type EnvironmentPool interface {
@@ -41,7 +51,7 @@ type Config struct {
 // Worker defines interface for executor
 type Worker interface {
 	Start()
-	Submit(context.Context, *Request) (<-chan Response, <-chan struct{})
+	Submit(context.Context, *Request) Response
 	Execute(context.Context, *Request) <-chan Response
 	Stat() Stat
 	Shutdown()
@@ -82,8 +92,8 @@ type worker struct {
 type workRequest struct {
 	*Request
 	context.Context
-	started  chan<- struct{}
-	resultCh chan<- Response
+	started  chan struct{}
+	resultCh chan Response
 }
 
 // New creates new worker
@@ -107,6 +117,8 @@ func New(conf Config) Worker {
 // Start starts worker loops with given parallelism
 func (w *worker) Start() {
 	w.startOnce.Do(func() {
+		w.stateMu.Lock()
+		defer w.stateMu.Unlock()
 		w.workCh = make(chan workRequest, maxWaiting)
 		w.done = make(chan struct{})
 		if len(w.cpuSets) > 0 {
@@ -121,48 +133,54 @@ func (w *worker) Start() {
 	})
 }
 
-// Submit submits a single request
-func (w *worker) Submit(ctx context.Context, req *Request) (<-chan Response, <-chan struct{}) {
-	ch := make(chan Response, 1)
-	started := make(chan struct{})
+// Submit waits for a FIFO worker. Cancellation can return early only while
+// queued. Once dequeued the caller must collect any output from the worker.
+func (w *worker) Submit(ctx context.Context, req *Request) Response {
+	if err := ctx.Err(); err != nil {
+		return Response{RequestID: req.RequestID, Error: err}
+	}
 	if err := req.checkIdleLimit(w); err != nil {
-		close(started)
-		ch <- Response{RequestID: req.RequestID, Error: err}
-		return ch, started
+		return Response{RequestID: req.RequestID, Error: err}
 	}
-	w.stateMu.RLock()
-	defer w.stateMu.RUnlock()
-
-	if w.done == nil || w.workCh == nil {
-		close(started)
-		ch <- Response{
-			RequestID: req.RequestID,
-			Error:     fmt.Errorf("worker is not started"),
-		}
-		return ch, started
-	}
-
-	select {
-	case <-w.done:
-		close(started)
-		ch <- Response{
-			RequestID: req.RequestID,
-			Error:     fmt.Errorf("worker is shutting down"),
-		}
-	case w.workCh <- workRequest{
+	job := workRequest{
 		Request:  req,
 		Context:  ctx,
-		started:  started,
-		resultCh: ch,
-	}:
-	default:
-		close(started)
-		ch <- Response{
-			RequestID: req.RequestID,
-			Error:     fmt.Errorf("worker queue is full"),
+		started:  make(chan struct{}),
+		resultCh: make(chan Response, 1),
+	}
+	if err := w.enqueue(job); err != nil {
+		return Response{RequestID: req.RequestID, Error: err}
+	}
+	select {
+	case result := <-job.resultCh:
+		return result
+	case <-ctx.Done():
+		select {
+		case <-job.started:
+			return <-job.resultCh
+		default:
+			return Response{RequestID: req.RequestID, Error: ctx.Err()}
 		}
 	}
-	return ch, started
+}
+
+func (w *worker) enqueue(job workRequest) error {
+	w.stateMu.RLock()
+	defer w.stateMu.RUnlock()
+	if w.workCh == nil {
+		return ErrNotStarted
+	}
+	select {
+	case <-w.done:
+		return ErrShuttingDown
+	default:
+	}
+	select {
+	case w.workCh <- job:
+		return nil
+	default:
+		return ErrQueueFull
+	}
 }
 
 // Execute will execute the request in a new goroutine, bypassing the normal
@@ -192,6 +210,14 @@ func PrepareStream(w Worker, req *Request) (func(context.Context) <-chan Respons
 
 func (w *worker) execute(ctx context.Context, req *Request) <-chan Response {
 	ch := make(chan Response, 1)
+	w.stateMu.RLock()
+	defer w.stateMu.RUnlock()
+	select {
+	case <-w.done:
+		ch <- Response{RequestID: req.RequestID, Error: ErrShuttingDown}
+		return ch
+	default:
+	}
 	w.wg.Go(func() {
 		ch <- w.workDoCmd(ctx, req, "")
 	})
@@ -199,6 +225,8 @@ func (w *worker) execute(ctx context.Context, req *Request) <-chan Response {
 }
 
 func (w *worker) Stat() Stat {
+	w.stateMu.RLock()
+	defer w.stateMu.RUnlock()
 	return Stat{
 		Queue:   len(w.workCh),
 		Running: int(w.running.Load()),
@@ -209,38 +237,30 @@ func (w *worker) Stat() Stat {
 func (w *worker) Shutdown() {
 	w.stopOnce.Do(func() {
 		w.stateMu.Lock()
-		defer w.stateMu.Unlock()
-
 		if w.done == nil {
+			w.stateMu.Unlock()
 			return
 		}
 		close(w.done)
+		close(w.workCh)
+		w.stateMu.Unlock()
 		w.wg.Wait()
 		w.envPool.Destroy()
 	})
 }
 
 func (w *worker) loop(cpuset string) {
-	for {
+	for req := range w.workCh {
+		// Publish dequeue before checking cancellation so Submit cannot abandon
+		// a job that may already be producing output.
+		close(req.started)
 		select {
-		case req, ok := <-w.workCh:
-			if !ok {
-				return
-			}
-			close(req.started)
-
-			select {
-			case <-req.Context.Done():
-				req.resultCh <- Response{
-					RequestID: req.RequestID,
-					Error:     fmt.Errorf("cancelled before execute"),
-				}
-			default:
-				req.resultCh <- w.workDoCmd(req.Context, req.Request, cpuset)
-			}
-
 		case <-w.done:
-			return
+			req.resultCh <- Response{RequestID: req.RequestID, Error: ErrShuttingDown}
+		case <-req.Context.Done():
+			req.resultCh <- Response{RequestID: req.RequestID, Error: req.Context.Err()}
+		default:
+			req.resultCh <- w.workDoCmd(req.Context, req.Request, cpuset)
 		}
 	}
 }
@@ -256,18 +276,26 @@ func (w *worker) workDoCmd(ctx context.Context, req *Request, cpuset string) Res
 
 	var rt Response
 	if len(req.Cmd) == 1 {
-		rt = w.workDoSingle(ctx, req.Cmd[0], cpuset)
+		rt = w.workDoSingle(ctx, req, cpuset)
 	} else {
 		rt = w.workDoGroup(ctx, req.Cmd, req.PipeMapping, cpuset, req.IdleLimit)
 	}
 	rt.RequestID = req.RequestID
+	rt.store = w.fs
 	if w.execObserver != nil {
 		w.execObserver(rt)
 	}
 	return rt
 }
 
-func (w *worker) workDoSingle(ctx context.Context, rc Cmd, cpuset string) (rt Response) {
+func (w *worker) workDoSingle(ctx context.Context, req *Request, cpuset string) (rt Response) {
+	// Direct callers bypass request conversion and single commands ignore mappings.
+	for i, p := range req.PipeMapping {
+		if p.TransferLimit > 0 {
+			return Response{Error: fmt.Errorf("pipeMapping[%d] transferLimit requires multiple commands", i)}
+		}
+	}
+	rc := req.Cmd[0]
 	c, err := w.prepareCmd(rc, make(map[string]bool), cpuset, nil)
 	if err != nil {
 		rt.Error = err
@@ -386,7 +414,6 @@ func (w *worker) convertResult(result envexec.Result, cmd Cmd) (res Result) {
 	for _, f := range cmd.CopyOutCached {
 		copyOutCachedSet[f.Name] = true
 	}
-	cachedAdded := make(map[string]bool, len(cmd.CopyOutCached))
 
 	defer func() {
 		if res.Status != envexec.StatusFileError {
@@ -396,10 +423,11 @@ func (w *worker) convertResult(result envexec.Result, cmd Cmd) (res Result) {
 			if _, ok := res.Files[name]; ok {
 				continue
 			}
-			if cachedAdded[name] {
+			if _, ok := res.FileIDs[name]; ok {
 				continue
 			}
 			f.Close()
+			os.Remove(f.Name())
 		}
 	}()
 
@@ -414,7 +442,6 @@ func (w *worker) convertResult(result envexec.Result, cmd Cmd) (res Result) {
 			res.Error = err.Error()
 			return
 		}
-		cachedAdded[name] = true
 		res.FileIDs[name] = id
 		b.Close()
 	}
@@ -536,7 +563,7 @@ func preparePipeNames(pm []PipeMap, l int) []map[string]bool {
 		rt[i] = make(map[string]bool)
 	}
 	for _, p := range pm {
-		if p.Proxy && p.In.Index >= 0 && p.In.Index < l {
+		if (p.Proxy || p.TransferLimit > 0) && p.In.Index >= 0 && p.In.Index < l {
 			rt[p.In.Index][p.Name] = true
 		}
 	}

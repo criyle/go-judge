@@ -8,12 +8,14 @@ const fileURL = "http://localhost:5050/file/"
 const dataSize = 1024 * 1024 // 1MB payload
 
 type CmdFile struct {
-	Src     string `json:"src,omitempty"`
-	Content string `json:"content,omitempty"`
-	FileID  string `json:"fileId,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Max     int64  `json:"max,omitempty"`
-	Symlink string `json:"symlink,omitempty"`
+	StreamIn  bool   `json:"streamIn,omitempty"`
+	StreamOut bool   `json:"streamOut,omitempty"`
+	Src       string `json:"src,omitempty"`
+	Content   string `json:"content,omitempty"`
+	FileID    string `json:"fileId,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Max       int64  `json:"max,omitempty"`
+	Symlink   string `json:"symlink,omitempty"`
 }
 
 type Cmd struct {
@@ -43,6 +45,9 @@ type Request struct {
 }
 
 type PipeMap struct {
+	TransferLimit   uint64    `json:"transferLimit,omitempty"`
+	Name            string    `json:"name,omitempty"`
+	Max             uint64    `json:"max,omitempty"`
 	In              PipeIndex `json:"in"`
 	Out             PipeIndex `json:"out"`
 	Proxy           bool      `json:"proxy,omitempty"`
@@ -55,6 +60,7 @@ type PipeIndex struct {
 }
 
 type Result struct {
+	ExitOrder  int               `json:"exitOrder"`
 	Status     string            `json:"status"`
 	ExitStatus int               `json:"exitStatus"`
 	Time       uint64            `json:"time"`

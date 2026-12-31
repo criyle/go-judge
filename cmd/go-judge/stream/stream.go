@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/criyle/go-judge/cmd/go-judge/model"
 	"github.com/criyle/go-judge/envexec"
 	"github.com/criyle/go-judge/worker"
 	"go.uber.org/zap"
-	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -64,10 +64,11 @@ type OutputResponse struct {
 }
 
 var (
+	errInvalidRequest  = errors.New("invalid request")
 	errFirstMustBeExec = errors.New("the first stream request must be exec request")
 )
 
-// Start initiate a interactive execution on the worker and transmit the request and response over Stream transport layer
+// Start runs one interactive command group. The transport must unblock Recv when Start returns.
 func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []string, logger *zap.Logger) error {
 	req, err := s.Recv()
 	if err != nil {
@@ -76,127 +77,141 @@ func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []strin
 	if req.Request == nil {
 		return errFirstMustBeExec
 	}
-	rq, streamIn, streamOut, err := convertStreamRequest(req.Request, srcPrefix)
+	done := make(chan struct{})
+	rq, streamIn, streamOut, err := convertStreamRequest(req.Request, srcPrefix, done)
 	if err != nil {
 		return fmt.Errorf("convert exec request: %w", err)
 	}
-	closeFunc := func() {
+	execute, err := worker.PrepareStream(w, rq)
+	if err != nil {
 		for _, f := range streamIn {
 			f.Close()
 		}
-		streamIn = nil
 		for _, f := range streamOut {
 			f.Close()
 		}
-		streamOut = nil
-	}
-	defer closeFunc()
-
-	execute, err := worker.PrepareStream(w, rq)
-	if err != nil {
 		return err
 	}
-
 	if ce := logger.Check(zap.DebugLevel, "request"); ce != nil {
 		ce.Write(zap.String("body", fmt.Sprintf("%+v", rq)))
 	}
 
-	var wg errgroup.Group
-	var outWG errgroup.Group
-	execCtx, execCancel := context.WithCancel(baseCtx)
+	// A cancel frame stops execution but still allows the final response.
+	// A transport error stops both execution and delivery.
+	ctx, cancel := context.WithCancelCause(baseCtx)
+	execCtx, execCancel := context.WithCancel(ctx)
 	defer execCancel()
 
-	ctx, cancel := context.WithCancel(baseCtx)
-	defer cancel()
-
-	// stream in
-	wg.Go(func() error {
-		if err := streamInput(ctx, s, streamIn, execCancel); err != nil {
-			cancel()
-			return err
+	inputs := receive(ctx, s, cancel, execCancel)
+	inputDone := make(chan struct{})
+	go func() {
+		defer close(inputDone)
+		// Canceling a running process can interrupt a blocked pipe write.
+		// Its final response still belongs to the client.
+		if err := streamInput(execCtx, inputs, streamIn); err != nil && execCtx.Err() == nil {
+			cancel(err)
 		}
-		return nil
-	})
+	}()
 
-	// stream out
+	var readers sync.WaitGroup
 	outCh := make(chan *OutputResponse, len(streamOut))
-	outDone := make(chan error, 1)
-	if len(streamOut) > 0 {
-		for _, so := range streamOut {
-			outWG.Go(func() error {
-				return streamOutput(ctx, outCh, so)
-			})
-		}
-		go func() {
-			err := outWG.Wait()
-			close(outCh)
-			outDone <- err
-			close(outDone)
-		}()
-	} else {
-		close(outCh)
-		outDone <- nil
-		close(outDone)
+	for _, so := range streamOut {
+		readers.Go(func() { streamOutput(ctx, outCh, so) })
 	}
+	go func() { readers.Wait(); close(outCh) }()
+
+	defer func() {
+		cancel(nil)
+		for _, f := range streamIn {
+			f.Close()
+		}
+		for _, f := range streamOut {
+			f.Close()
+		}
+		readers.Wait()
+		<-inputDone
+	}()
 
 	rtCh := execute(execCtx)
-	err = sendLoop(ctx, s, outCh, outDone, rtCh, logger)
-
-	cancel()
-	closeFunc()
-	err2 := wg.Wait()
-	return errors.Join(err, err2)
+	result, err := sendLoop(ctx, s, outCh, rtCh, done)
+	if err != nil {
+		cancel(err)
+		if result == nil {
+			// Transport failed before we consumed the worker's result.
+			rt := <-rtCh
+			result = &rt
+		}
+		result.Discard()
+		return err
+	}
+	if ce := logger.Check(zap.DebugLevel, "response"); ce != nil {
+		ce.Write(zap.String("body", fmt.Sprintf("%+v", *result)))
+	}
+	response, err := model.ConvertResponse(*result, false)
+	if err != nil {
+		return fmt.Errorf("convert response: %w", err)
+	}
+	if err := s.Send(Response{Response: &response}); err != nil {
+		result.DiscardCached()
+		return err
+	}
+	return nil
 }
 
-func sendLoop(ctx context.Context, s Stream, outCh <-chan *OutputResponse, outDone <-chan error, rtCh <-chan worker.Response, logger *zap.Logger) error {
-	var (
-		outClosed    bool
-		resultReady  bool
-		resultSend   *model.Response
-		streamOutErr error
-	)
-
-	for {
-		if outClosed && resultReady {
-			if streamOutErr != nil {
-				return streamOutErr
+// Read one frame ahead so a cancel or disconnect can interrupt a
+// blocked stdin write. Recv itself may block until the RPC handler returns.
+func receive(ctx context.Context, s Stream, cancel context.CancelCauseFunc, execCancel context.CancelFunc) <-chan *Request {
+	inputs := make(chan *Request)
+	go func() {
+		defer close(inputs)
+		for ctx.Err() == nil {
+			in, err := s.Recv()
+			if err == io.EOF {
+				return
 			}
-			return s.Send(Response{Response: resultSend})
+			if err != nil {
+				cancel(err)
+				return
+			}
+			if in.Cancel != nil {
+				execCancel()
+				return
+			}
+			select {
+			case inputs <- in:
+			case <-ctx.Done():
+				return
+			}
 		}
+	}()
+	return inputs
+}
 
+// Drain all output before returning the final result, even if it arrived first.
+func sendLoop(ctx context.Context, s Stream, outCh <-chan *OutputResponse, rtCh <-chan worker.Response, done chan<- struct{}) (*worker.Response, error) {
+	var result *worker.Response
+	for result == nil || outCh != nil {
 		select {
-		case <-ctx.Done(): // error occur
-			return ctx.Err()
-
+		case <-ctx.Done():
+			return result, context.Cause(ctx)
 		case o, ok := <-outCh:
 			if !ok {
-				outClosed = true
 				outCh = nil
-				streamOutErr = <-outDone
-				outDone = nil
 				continue
 			}
-			err := s.Send(Response{Output: o})
-			if err != nil {
-				return fmt.Errorf("send output: %w", err)
+			if err := s.Send(Response{Output: o}); err != nil {
+				return result, fmt.Errorf("send output: %w", err)
 			}
-
 		case rt := <-rtCh:
-			if ce := logger.Check(zap.DebugLevel, "response"); ce != nil {
-				ce.Write(zap.String("body", fmt.Sprintf("%+v", rt)))
-			}
-			ret, err := model.ConvertResponse(rt, false)
-			if err != nil {
-				return fmt.Errorf("convert response: %w", err)
-			}
-			resultReady = true
-			resultSend = &model.Response{Results: ret.Results}
+			result = &rt
 			rtCh = nil
+			close(done)
 		}
 	}
+	return result, nil
 }
 
-func convertStreamRequest(m *model.Request, srcPrefix []string) (req *worker.Request, streamIn []*fileStreamIn, streamOut []*fileStreamOut, err error) {
+func convertStreamRequest(m *model.Request, srcPrefix []string, done <-chan struct{}) (req *worker.Request, streamIn []*fileStreamIn, streamOut []*fileStreamOut, err error) {
 	type cmdStream struct {
 		index int
 		fd    int
@@ -226,7 +241,7 @@ func convertStreamRequest(m *model.Request, srcPrefix []string) (req *worker.Req
 				streams = append(streams, cmdStream{index: i, fd: j, f: si})
 				c.Files[j] = nil
 			case f.StreamOut:
-				so := newFileStreamOut(i, j)
+				so := newFileStreamOut(i, j, done)
 				streamOut = append(streamOut, so)
 				streams = append(streams, cmdStream{index: i, fd: j, f: so})
 				c.Files[j] = nil
@@ -243,29 +258,29 @@ func convertStreamRequest(m *model.Request, srcPrefix []string) (req *worker.Req
 	return
 }
 
-func streamInput(ctx context.Context, s Stream, si []*fileStreamIn, execCancel func()) error {
-	inf := make(map[int]*fileStreamIn)
+func streamInput(ctx context.Context, inputs <-chan *Request, si []*fileStreamIn) error {
+	inf := make(map[[2]int]*fileStreamIn, len(si))
 	for _, f := range si {
-		inf[f.index<<8|f.fd] = f
+		inf[[2]int{f.index, f.fd}] = f
 	}
 	for {
+		var in *Request
 		select {
 		case <-ctx.Done():
 			return nil
-		default:
+		case frame, ok := <-inputs:
+			if !ok {
+				// A gRPC client may half-close stdin while still reading stdout.
+				for _, f := range si {
+					f.Close()
+				}
+				return nil
+			}
+			in = frame
 		}
-
-		in, err := s.Recv()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-
 		switch {
 		case in.Input != nil:
-			f, ok := inf[in.Input.Index<<8|in.Input.Fd]
+			f, ok := inf[[2]int{in.Input.Index, in.Input.Fd}]
 			if !ok {
 				return fmt.Errorf("input does not exist: %d/%d", in.Input.Index, in.Input.Fd)
 			}
@@ -278,11 +293,11 @@ func streamInput(ctx context.Context, s Stream, si []*fileStreamIn, execCancel f
 			}
 
 		case in.Resize != nil:
-			f, ok := inf[in.Resize.Index<<8|in.Resize.Fd]
+			f, ok := inf[[2]int{in.Resize.Index, in.Resize.Fd}]
 			if !ok {
 				return fmt.Errorf("input does not exist: %d/%d", in.Resize.Index, in.Resize.Fd)
 			}
-			if err = f.SetSize(&envexec.TerminalSize{
+			if err := f.SetSize(&envexec.TerminalSize{
 				Cols: uint16(in.Resize.Cols),
 				Rows: uint16(in.Resize.Rows),
 				X:    uint16(in.Resize.X),
@@ -291,22 +306,18 @@ func streamInput(ctx context.Context, s Stream, si []*fileStreamIn, execCancel f
 				return fmt.Errorf("resize %d/%d: %w", in.Resize.Index, in.Resize.Fd, err)
 			}
 
-		case in.Cancel != nil:
-			execCancel()
-			return nil
-
 		default:
-			return fmt.Errorf("invalid request")
+			return errInvalidRequest
 		}
 	}
 }
 
-func streamOutput(ctx context.Context, outCh chan *OutputResponse, so *fileStreamOut) error {
+func streamOutput(ctx context.Context, outCh chan *OutputResponse, so *fileStreamOut) {
 	var buf []byte
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 		default:
 		}
 		if len(buf) < minBuffLen {
@@ -315,11 +326,11 @@ func streamOutput(ctx context.Context, outCh chan *OutputResponse, so *fileStrea
 
 		n, err := so.Read(buf)
 		if err != nil { // file closed with io.EOF
-			return nil
+			return
 		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 		case outCh <- &OutputResponse{
 			Index:   so.index,
 			Fd:      so.fd,

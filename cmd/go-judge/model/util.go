@@ -7,8 +7,6 @@ import (
 )
 
 func fileToByteGeneric(f *os.File) ([]byte, error) {
-	defer f.Close()
-
 	if _, err := f.Seek(0, 0); err != nil {
 		return nil, err
 	}

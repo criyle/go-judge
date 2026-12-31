@@ -9,7 +9,6 @@ import (
 	"github.com/criyle/go-judge/worker"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 )
 
 var _ stream.Stream = &streamWrapper{}
@@ -22,11 +21,7 @@ func (sw *streamWrapper) Send(r stream.Response) error {
 	res := &pb.StreamResponse{}
 	switch {
 	case r.Response != nil:
-		resp, err := convertPBResponse(*r.Response)
-		if err != nil {
-			return status.Errorf(codes.Aborted, "response: %v", err)
-		}
-		res.SetExecResponse(proto.ValueOrDefault(resp))
+		res.SetExecResponse(convertPBResponse(*r.Response))
 	case r.Output != nil:
 		res.SetExecOutput(pb.StreamResponse_Output_builder{
 			Index:   uint32(r.Output.Index),
@@ -97,7 +92,8 @@ func convertPBStreamRequest(req *pb.Request) *model.Request {
 		ret.PipeMapping = append(ret.PipeMapping, model.PipeMap{
 			In:              convertPBStreamPipeIndex(p.GetIn()),
 			Out:             convertPBStreamPipeIndex(p.GetOut()),
-			Max:             int64(p.GetMax()),
+			Max:             p.GetMax(),
+			TransferLimit:   p.GetTransferLimit(),
 			Name:            p.GetName(),
 			Proxy:           p.GetProxy(),
 			DisableZeroCopy: p.GetDisableZeroCopy(),
@@ -173,14 +169,16 @@ func (e *execServer) ExecStream(es pb.Executor_ExecStreamServer) error {
 		es: es,
 	}
 	if err := stream.Start(es.Context(), w, e.worker, e.srcPrefix, e.logger); err != nil {
-		code := codes.Internal
-		switch {
-		case errors.Is(err, worker.ErrInvalidIdleLimit):
-			code = codes.InvalidArgument
-		case errors.Is(err, worker.ErrIdleLimitUnavailable):
-			code = codes.FailedPrecondition
+		if cause := es.Context().Err(); cause != nil {
+			return status.FromContextError(cause).Err()
 		}
-		return status.Error(code, err.Error())
+		if errors.Is(err, worker.ErrIdleLimitUnavailable) {
+			return status.Error(codes.FailedPrecondition, err.Error())
+		}
+		if errors.Is(err, model.ErrInvalidPipeMapping) || errors.Is(err, worker.ErrInvalidIdleLimit) {
+			return status.Error(codes.InvalidArgument, err.Error())
+		}
+		return status.Error(codes.Internal, err.Error())
 	}
 	return nil
 }

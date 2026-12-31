@@ -11,12 +11,16 @@ import (
 var _ envexec.Process = &process{}
 
 type process struct {
+	terminated bool
 	done       chan struct{}
 	result     envexec.RunnerResult
 	finishedAt int64
 	hJob       windows.Handle
 	hProcess   windows.Handle
 }
+
+// TerminatedByContext is queried after Result has waited for completion.
+func (p *process) TerminatedByContext() bool { return p.terminated && p.result.ExitStatus == 1 }
 
 func (p *process) Done() <-chan struct{} {
 	return p.done

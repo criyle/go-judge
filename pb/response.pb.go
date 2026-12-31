@@ -103,7 +103,8 @@ const (
 	Response_Result_JudgementFailed       Response_Result_StatusType = 11 // Not used
 	Response_Result_InvalidInteraction    Response_Result_StatusType = 12 // Not used
 	Response_Result_InternalError         Response_Result_StatusType = 13
-	Response_Result_IdlenessLimitExceeded Response_Result_StatusType = 14
+	Response_Result_GroupCancelled        Response_Result_StatusType = 14
+	Response_Result_IdlenessLimitExceeded Response_Result_StatusType = 15
 )
 
 // Enum value maps for Response_Result_StatusType.
@@ -123,7 +124,8 @@ var (
 		11: "JudgementFailed",
 		12: "InvalidInteraction",
 		13: "InternalError",
-		14: "IdlenessLimitExceeded",
+		14: "GroupCancelled",
+		15: "IdlenessLimitExceeded",
 	}
 	Response_Result_StatusType_value = map[string]int32{
 		"Invalid":               0,
@@ -140,7 +142,8 @@ var (
 		"JudgementFailed":       11,
 		"InvalidInteraction":    12,
 		"InternalError":         13,
-		"IdlenessLimitExceeded": 14,
+		"GroupCancelled":        14,
+		"IdlenessLimitExceeded": 15,
 	}
 )
 
@@ -516,7 +519,8 @@ type Response_Result_builder struct {
 	Files      map[string][]byte
 	FileIDs    map[string]string
 	FileError  []*Response_FileError
-	// 1-based completion order within a grouped run; zero means unknown.
+	// 1-based completion order, zero if unknown. For a pipe output limit
+	// violation, -(i+1) identifies the offending pipeMapping entry i.
 	ExitOrder int32
 }
 
@@ -542,7 +546,7 @@ var File_response_proto protoreflect.FileDescriptor
 
 const file_response_proto_rawDesc = "" +
 	"\n" +
-	"\x0eresponse.proto\x12\x02pb\x1a!google/protobuf/go_features.proto\"\x9f\n" +
+	"\x0eresponse.proto\x12\x02pb\x1a!google/protobuf/go_features.proto\"\xb3\n" +
 	"\n" +
 	"\bResponse\x12\x1c\n" +
 	"\trequestID\x18\x01 \x01(\tR\trequestID\x12-\n" +
@@ -562,7 +566,7 @@ const file_response_proto_rawDesc = "" +
 	"\x11CopyOutCreateFile\x10\x06\x12\x16\n" +
 	"\x12CopyOutCopyContent\x10\a\x12\x17\n" +
 	"\x13CollectSizeExceeded\x10\b\x12\v\n" +
-	"\aSymlink\x10\t\x1a\xd4\x06\n" +
+	"\aSymlink\x10\t\x1a\xe8\x06\n" +
 	"\x06Result\x126\n" +
 	"\x06status\x18\x01 \x01(\x0e2\x1e.pb.Response.Result.StatusTypeR\x06status\x12\x1e\n" +
 	"\n" +
@@ -584,7 +588,7 @@ const file_response_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\x1a:\n" +
 	"\fFileIDsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbd\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd1\x02\n" +
 	"\n" +
 	"StatusType\x12\v\n" +
 	"\aInvalid\x10\x00\x12\f\n" +
@@ -601,8 +605,9 @@ const file_response_proto_rawDesc = "" +
 	"\x12\x13\n" +
 	"\x0fJudgementFailed\x10\v\x12\x16\n" +
 	"\x12InvalidInteraction\x10\f\x12\x11\n" +
-	"\rInternalError\x10\r\x12\x19\n" +
-	"\x15IdlenessLimitExceeded\x10\x0eB)Z\x1dgithub.com/criyle/go-judge/pb\x92\x03\a\xd2>\x02\x10\x03\b\x02b\beditionsp\xe8\a"
+	"\rInternalError\x10\r\x12\x12\n" +
+	"\x0eGroupCancelled\x10\x0e\x12\x19\n" +
+	"\x15IdlenessLimitExceeded\x10\x0fB)Z\x1dgithub.com/criyle/go-judge/pb\x92\x03\a\xd2>\x02\x10\x03\b\x02b\beditionsp\xe8\a"
 
 var file_response_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_response_proto_msgTypes = make([]protoimpl.MessageInfo, 5)

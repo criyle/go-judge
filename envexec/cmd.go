@@ -70,7 +70,7 @@ type Result struct {
 	Status Status
 
 	// ExitOrder is the order this command's completion was observed within a group.
-	// Zero means the order is unknown or the command did not start.
+	// Zero means unknown. For a pipe OLE, -(i+1) identifies mapping i.
 	ExitOrder int
 
 	ExitStatus int

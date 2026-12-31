@@ -2,22 +2,23 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"flag"
 	"io"
 	"log"
 	"net/http"
 	"os"
+	"time"
 
+	"github.com/criyle/go-judge/cmd/internal/httpapi"
 	"github.com/criyle/go-judge/pb"
-	"github.com/gin-gonic/gin"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
@@ -53,110 +54,84 @@ func grpcHTTPStatus(err error) int {
 	}
 }
 
-func (p *execProxy) Exec(c *gin.Context) {
+func respond(w http.ResponseWriter, msg proto.Message, err error) {
+	if err != nil {
+		w.WriteHeader(grpcHTTPStatus(err))
+		return
+	}
+	b, err := protojson.Marshal(msg)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Write(b)
+}
+
+func (p *execProxy) Exec(w http.ResponseWriter, r *http.Request) {
 	req := new(pb.Request)
-	b, err := io.ReadAll(c.Request.Body)
-	if err != nil {
-		c.AbortWithError(http.StatusBadRequest, err)
+	b, err := io.ReadAll(r.Body)
+	if err != nil || protojson.Unmarshal(b, req) != nil {
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if err := protojson.Unmarshal(b, req); err != nil {
-		c.AbortWithError(http.StatusBadRequest, err)
-		return
-	}
-	log.Println(req)
-	rep, err := p.client.Exec(c, req)
-	if err != nil {
-		c.AbortWithError(grpcHTTPStatus(err), err)
-		return
-	}
-	c.JSON(http.StatusOK, rep)
+	rep, err := p.client.Exec(r.Context(), req)
+	respond(w, rep, err)
 }
 
-func (p *execProxy) FileList(c *gin.Context) {
-	rep, err := p.client.FileList(c, &emptypb.Empty{})
-	if err != nil {
-		c.AbortWithError(http.StatusInternalServerError, err)
-		return
-	}
-	c.JSON(http.StatusOK, rep)
+func (p *execProxy) FileList(w http.ResponseWriter, r *http.Request) {
+	rep, err := p.client.FileList(r.Context(), &emptypb.Empty{})
+	respond(w, rep, err)
 }
 
-func (p *execProxy) FileGet(c *gin.Context) {
-	type fileURI struct {
-		FileID string `uri:"fid"`
-	}
-	var uri fileURI
-	if err := c.ShouldBindUri(&uri); err != nil {
-		c.AbortWithError(http.StatusBadRequest, err)
-		return
-	}
-
-	fid := pb.FileID_builder{
-		FileID: uri.FileID,
-	}.Build()
-	rep, err := p.client.FileGet(c, fid)
-	if err != nil {
-		c.AbortWithError(grpcHTTPStatus(err), err)
-		return
-	}
-	c.JSON(http.StatusOK, rep)
+func (p *execProxy) FileGet(w http.ResponseWriter, r *http.Request) {
+	rep, err := p.client.FileGet(r.Context(), pb.FileID_builder{FileID: r.PathValue("fid")}.Build())
+	respond(w, rep, err)
 }
 
-func (p *execProxy) FilePost(c *gin.Context) {
-	fh, err := c.FormFile("file")
+func (p *execProxy) FilePost(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	var stream pb.Executor_FileAddStreamClient
+	err := httpapi.Upload(r, func(name string, src io.Reader) error {
+		var err error
+		stream, err = p.client.FileAddStream(ctx)
+		if err != nil {
+			return err
+		}
+		for {
+			buf := make([]byte, 128<<10)
+			n, err := io.ReadFull(src, buf)
+			if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+				return err
+			}
+			if n > 0 || name != "" {
+				if sendErr := stream.Send(pb.FileContent_builder{Name: name, Content: buf[:n]}.Build()); sendErr != nil {
+					return sendErr
+				}
+				name = ""
+			}
+			if err != nil {
+				return nil
+			}
+		}
+	})
+	if err == httpapi.ErrInvalidUpload {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	if err != nil {
-		c.AbortWithError(http.StatusBadRequest, err)
+		w.WriteHeader(grpcHTTPStatus(err))
 		return
 	}
-
-	fi, err := fh.Open()
-	if err != nil {
-		c.AbortWithError(http.StatusInternalServerError, err)
-		return
-	}
-	defer fi.Close()
-	var buf bytes.Buffer
-	if fh.Size > 0 && fh.Size <= int64(^uint(0)>>1) {
-		buf.Grow(int(fh.Size))
-	}
-	if _, err := buf.ReadFrom(fi); err != nil {
-		c.AbortWithError(http.StatusInternalServerError, err)
-		return
-	}
-	b := buf.Bytes()
-
-	req := pb.FileContent_builder{
-		Name:    fh.Filename,
-		Content: b,
-	}.Build()
-	rep, err := p.client.FileAdd(c, req)
-	if err != nil {
-		c.AbortWithError(http.StatusInternalServerError, err)
-		return
-	}
-	c.JSON(http.StatusOK, rep)
+	// Close only after the final multipart boundary has been validated.
+	rep, err := stream.CloseAndRecv()
+	respond(w, rep, err)
 }
 
-func (p *execProxy) FileDelete(c *gin.Context) {
-	type fileURI struct {
-		FileID string `uri:"fid"`
-	}
-	var uri fileURI
-	if err := c.ShouldBindUri(&uri); err != nil {
-		c.AbortWithError(http.StatusBadRequest, err)
-		return
-	}
-
-	fid := pb.FileID_builder{
-		FileID: uri.FileID,
-	}.Build()
-	rep, err := p.client.FileDelete(c, fid)
-	if err != nil {
-		c.AbortWithError(grpcHTTPStatus(err), err)
-		return
-	}
-	c.JSON(http.StatusOK, rep)
+func (p *execProxy) FileDelete(w http.ResponseWriter, r *http.Request) {
+	rep, err := p.client.FileDelete(r.Context(), pb.FileID_builder{FileID: r.PathValue("fid")}.Build())
+	respond(w, rep, err)
 }
 
 func main() {
@@ -170,18 +145,20 @@ func main() {
 	if err != nil {
 		log.Fatalln("client", err)
 	}
+	defer conn.Close()
 	client := pb.NewExecutorClient(conn)
 
 	p := &execProxy{client: client}
 
-	r := gin.Default()
-	r.POST("/exec", p.Exec)
-	r.GET("/file", p.FileList)
-	r.GET("/file/:fid", p.FileGet)
-	r.POST("/file", p.FilePost)
-	r.DELETE("/file/:fid", p.FileDelete)
+	r := http.NewServeMux()
+	r.HandleFunc("POST /exec", p.Exec)
+	r.HandleFunc("GET /file", p.FileList)
+	r.HandleFunc("GET /file/{fid}", p.FileGet)
+	r.HandleFunc("POST /file", p.FilePost)
+	r.HandleFunc("DELETE /file/{fid}", p.FileDelete)
 
-	log.Println(r.Run(*addr))
+	srv := http.Server{Addr: *addr, Handler: r, ReadHeaderTimeout: 10 * time.Second}
+	log.Println(srv.ListenAndServe())
 }
 
 type tokenAuth struct {

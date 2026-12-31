@@ -21,7 +21,7 @@ func TestIdleWatchErrorDiscardsCapture(t *testing.T) {
 		var err error
 		capture, err = os.CreateTemp(dir, "trace")
 		return capture, err
-	})
+	}, new(pipeTransfers))
 	if err == nil || capture == nil {
 		t.Fatalf("expected failed watch after opening capture, got %v", err)
 	}
@@ -33,7 +33,7 @@ func TestIdleWatchErrorDiscardsCapture(t *testing.T) {
 func TestMonitoredPipe(t *testing.T) {
 	for _, proxy := range []bool{false, true} {
 		var a PipeActivity
-		r, w, capture, err := pipe(Pipe{Proxy: proxy, Name: "trace", Limit: 1}, func() (*os.File, error) {
+		r, w, capture, err := new(pipeTransfers).connect(0, Pipe{Proxy: proxy, Name: "trace", Limit: 1}, func() (*os.File, error) {
 			return os.CreateTemp(t.TempDir(), "trace")
 		})
 		if err != nil {
@@ -82,7 +82,7 @@ func TestIdleTracksBufferedRead(t *testing.T) {
 }
 
 func TestIdleTracksWritesWhileRelayBlocked(t *testing.T) {
-	src, writer, reader, dst, err := pipe2()
+	src, writer, reader, dst, err := new(pipeTransfers).pipe2()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestIdleTracksWritesWhileRelayBlocked(t *testing.T) {
 	}
 	var a PipeActivity
 	watchPipes(t, &a, writer, reader)
-	pipeProxy(Pipe{DisableZeroCopy: true}, src, dst, nil)
+	new(pipeTransfers).pipeProxy(0, Pipe{DisableZeroCopy: true}, src, dst, nil)
 	a.Changed() // establish the baseline with the downstream pipe full
 
 	if _, err := writer.Write([]byte("a")); err != nil {

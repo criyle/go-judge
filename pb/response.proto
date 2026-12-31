@@ -45,7 +45,8 @@ message Response {
       JudgementFailed = 11;    // Not used
       InvalidInteraction = 12; // Not used
       InternalError = 13;
-      IdlenessLimitExceeded = 14;
+      GroupCancelled = 14;
+      IdlenessLimitExceeded = 15;
     }
 
     StatusType status = 1;
@@ -58,7 +59,8 @@ message Response {
     map<string, bytes> files = 6;
     map<string, string> fileIDs = 7;
     repeated FileError fileError = 9;
-    // 1-based completion order within a grouped run; zero means unknown.
+    // 1-based completion order, zero if unknown. For a pipe output limit
+    // violation, -(i+1) identifies the offending pipeMapping entry i.
     int32 exitOrder = 11;
   }
   string requestID = 1;

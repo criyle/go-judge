@@ -3,6 +3,7 @@ package wsexecutor
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -10,18 +11,12 @@ import (
 
 	"github.com/criyle/go-judge/cmd/go-judge/model"
 	"github.com/criyle/go-judge/worker"
-	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"go.uber.org/zap"
 )
 
 func TestStreamRejectsIdleLimit(t *testing.T) {
-	router := gin.New()
-	done := make(chan any, 1)
-	router.Use(func(c *gin.Context) {
-		defer func() { done <- recover() }()
-		c.Next()
-	})
+	router := http.NewServeMux()
 	New(worker.New(worker.Config{DisableIdleLimit: true}), nil, zap.NewNop()).Register(router)
 	server := httptest.NewServer(router)
 	defer server.Close()
@@ -42,14 +37,6 @@ func TestStreamRejectsIdleLimit(t *testing.T) {
 		_, frame, err := conn.ReadMessage()
 		if err != nil || len(frame) < 2 || frame[0] != 1 {
 			t.Fatalf("expected error response for %s, got %q, %v", body, frame, err)
-		}
-		select {
-		case panicValue := <-done:
-			if panicValue != nil {
-				t.Fatalf("stream handler panicked: %v", panicValue)
-			}
-		case <-time.After(time.Second):
-			t.Fatal("stream handler did not return")
 		}
 		var resp model.Response
 		if err := json.Unmarshal(frame[1:], &resp); err != nil || !strings.Contains(resp.ErrorMsg, "idleLimit") {

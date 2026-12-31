@@ -64,12 +64,13 @@ func BenchmarkPipeProxy(b *testing.B) {
 				}
 
 				// Define our store file (the side-channel)
+				var tr pipeTransfers
 				newStore := func() (*os.File, error) {
 					return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 				}
 
 				// Setup the pipe architecture
-				out, in, pc, err := pipe(p, newStore)
+				out, in, pc, err := tr.connect(0, p, newStore)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -124,13 +125,14 @@ func BenchmarkEmpiricalProxy(b *testing.B) {
 					Limit:           1 << 60, // Set high so it doesn't stop early
 				}
 
+				var tr pipeTransfers
 				newStore := func() (*os.File, error) {
 					return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 				}
 
 				// Initialize your pipe architecture
 				// out2 is the output for the next stage, in1 is the input for the previous
-				out2, in1, pc, err := pipe(p, newStore)
+				out2, in1, pc, err := tr.connect(0, p, newStore)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -184,6 +186,7 @@ func BenchmarkInteractiveProxy(b *testing.B) {
 	for _, mode := range modes {
 		for _, size := range messageSizes {
 			b.Run(fmt.Sprintf("%s/Msg-%dB", mode.name, size), func(b *testing.B) {
+				var tr pipeTransfers
 				newStore := func() (*os.File, error) {
 					return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 				}
@@ -193,11 +196,11 @@ func BenchmarkInteractiveProxy(b *testing.B) {
 					DisableZeroCopy: !mode.zeroCopy,
 				}
 
-				abOut, abIn, abCollector, err := pipe(pipeCfg, newStore)
+				abOut, abIn, abCollector, err := tr.connect(0, pipeCfg, newStore)
 				if err != nil {
 					b.Fatal(err)
 				}
-				baOut, baIn, baCollector, err := pipe(pipeCfg, newStore)
+				baOut, baIn, baCollector, err := tr.connect(1, pipeCfg, newStore)
 				if err != nil {
 					b.Fatal(err)
 				}

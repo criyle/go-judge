@@ -25,8 +25,8 @@ func TestIdleLimitPreflight(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			r.PipeMapping[0].Out = test.out
 			// Preflight must reject the request before accessing the queue.
-			queued, _ := w.Submit(t.Context(), r)
-			for _, result := range []Response{<-queued, <-w.Execute(t.Context(), r)} {
+			queued := w.Submit(t.Context(), r)
+			for _, result := range []Response{queued, <-w.Execute(t.Context(), r)} {
 				if !errors.Is(result.Error, test.want) || result.RequestID != r.RequestID {
 					t.Errorf("got %v for %q, want %v for %q", result.Error, result.RequestID, test.want, r.RequestID)
 				}

@@ -61,9 +61,9 @@ type fileStreamOut struct {
 	fd     int
 }
 
-func newFileStreamOut(index, fd int) *fileStreamOut {
+func newFileStreamOut(index, fd int, done <-chan struct{}) *fileStreamOut {
 	return &fileStreamOut{
-		stream: envexec.NewFileStreamOut(),
+		stream: envexec.NewFileStreamOutWithDone(done),
 		index:  index,
 		fd:     fd,
 	}

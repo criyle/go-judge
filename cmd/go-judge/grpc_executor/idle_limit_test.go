@@ -127,8 +127,8 @@ func TestIdleResult(t *testing.T) {
 	if err != nil || !bytes.Contains(data, []byte(`"status":"Idleness Limit Exceeded"`)) {
 		t.Fatalf("unexpected response %s, %v", data, err)
 	}
-	rpc, err := convertPBResult(res.Results[0])
-	if err != nil || rpc.GetStatus() != pb.Response_Result_IdlenessLimitExceeded {
-		t.Fatalf("unexpected gRPC result %v, %v", rpc, err)
+	rpc := convertPBResult(res.Results[0])
+	if rpc.GetStatus() != pb.Response_Result_IdlenessLimitExceeded {
+		t.Fatalf("unexpected gRPC result %v", rpc)
 	}
 }

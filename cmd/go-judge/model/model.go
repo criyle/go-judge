@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -72,9 +73,10 @@ type PipeMap struct {
 	In              PipeIndex `json:"in"`
 	Out             PipeIndex `json:"out"`
 	Name            string    `json:"name"`
-	Max             int64     `json:"max"`
+	Max             uint64     `json:"max"`
 	Proxy           bool      `json:"proxy"`
 	DisableZeroCopy bool      `json:"disableZeroCopy"`
+	TransferLimit   uint64    `json:"transferLimit,omitempty"`
 }
 
 // Request defines single worker request
@@ -127,7 +129,6 @@ type Result struct {
 	FileIDs    map[string]string `json:"fileIds,omitempty"`
 	FileError  []FileError       `json:"fileError,omitempty"`
 
-	files []string
 	Buffs map[string][]byte `json:"-"`
 }
 
@@ -185,55 +186,53 @@ func (r *Response) Close() {
 
 // Close need to be called when mmap specified to be true
 func (r *Result) Close() {
-	// remove temporary files
-	for _, f := range r.files {
-		os.Remove(f)
-	}
-	// remove potential mmap
 	for _, b := range r.Buffs {
 		releaseByte(b)
 	}
 }
 
-// ConvertResponse converts
-func ConvertResponse(r worker.Response, mmap bool) (ret Response, err error) {
-	// in error case, release all resources
-	defer func() {
-		if err != nil {
-			for _, r := range ret.Results {
-				r.Close()
-			}
-			for _, r := range r.Results {
-				for _, f := range r.Files {
-					f.Close()
-					os.Remove(f.Name())
-				}
-			}
-		}
-		// if no mmap required, close all files
-		if !mmap {
-			for _, r := range ret.Results {
-				r.Close()
-			}
-		}
-	}()
-
-	ret = Response{
+// ConvertResponse consumes inline files. Close the response after using mapped data.
+func ConvertResponse(r worker.Response, mmap bool) (Response, error) {
+	// On Linux a mapping remains valid after the file is closed and unlinked.
+	defer r.DiscardFiles()
+	ret := Response{
 		RequestID: r.RequestID,
 		Results:   make([]Result, 0, len(r.Results)),
 		mmap:      mmap,
 	}
-	for _, r := range r.Results {
-		res, err := convertResult(r, mmap)
-		if err != nil {
-			return ret, err
-		}
+	for _, result := range r.Results {
+		res, err := convertResult(result, mmap)
 		ret.Results = append(ret.Results, res)
+		if err != nil {
+			ret.Close()
+			r.DiscardCached()
+			return Response{}, err
+		}
 	}
 	if r.Error != nil {
 		ret.ErrorMsg = r.Error.Error()
 	}
 	return ret, nil
+}
+
+// ErrInvalidPipeMapping distinguishes invalid pipe configuration from unrelated
+// stream conversion failures, which retain their existing transport status.
+var ErrInvalidPipeMapping = errors.New("invalid pipe mapping")
+
+// ValidateTransferLimit checks positive limits at the request boundary.
+func ValidateTransferLimit(p worker.PipeMap, i, commands int) error {
+	if p.TransferLimit == 0 {
+		return nil
+	}
+	if commands < 2 || p.In == p.Out {
+		return fmt.Errorf("%w: pipeMapping[%d] transferLimit requires two commands and distinct endpoints", ErrInvalidPipeMapping, i)
+	}
+	for _, end := range [...]worker.PipeIndex{p.In, p.Out} {
+		if end.Index < 0 || end.Index >= commands || end.Fd < 0 {
+			return fmt.Errorf("%w: pipeMapping[%d] endpoint %d/%d", ErrInvalidPipeMapping, i, end.Index, end.Fd)
+		}
+	}
+	return nil
 }
 
 // ConvertRequest converts json request into worker request
@@ -242,7 +241,7 @@ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 		IdleLimit:   time.Duration(r.IdleLimit),
 		RequestID:   r.RequestID,
 		Cmd:         make([]worker.Cmd, 0, len(r.Cmd)),
-		PipeMapping: make([]worker.PipeMap, 0, len(r.PipeMapping)),
+		PipeMapping: make([]worker.PipeMap, len(r.PipeMapping)),
 	}
 	for _, c := range r.Cmd {
 		wc, err := convertCmd(c, srcPrefix)
@@ -251,8 +250,11 @@ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 		}
 		req.Cmd = append(req.Cmd, wc)
 	}
-	for _, p := range r.PipeMapping {
-		req.PipeMapping = append(req.PipeMapping, convertPipe(p))
+	for i := range r.PipeMapping {
+		req.PipeMapping[i] = convertPipe(r.PipeMapping[i])
+		if err := ValidateTransferLimit(req.PipeMapping[i], i, len(req.Cmd)); err != nil {
+			return nil, err
+		}
 	}
 	return req, nil
 }
@@ -280,7 +282,6 @@ func convertResult(r worker.Result, mmap bool) (Result, error) {
 			}
 			res.Files[k] = byteArrayToString(b)
 
-			res.files = append(res.files, f.Name())
 			res.Buffs[k] = b
 		}
 	}
@@ -300,6 +301,7 @@ func convertPipe(p PipeMap) worker.PipeMap {
 		Proxy:           p.Proxy,
 		Name:            p.Name,
 		Limit:           worker.Size(p.Max),
+		TransferLimit:   worker.Size(p.TransferLimit),
 		DisableZeroCopy: p.DisableZeroCopy,
 	}
 }
@@ -378,7 +380,7 @@ func convertCmdFile(f *CmdFile, srcPrefix []string) (worker.CmdFile, error) {
 // transports can distinguish them from malformed or unauthorized requests.
 func ValidateSourcePath(path string, prefixes []string) error {
 	if path == "" {
-		return fmt.Errorf("source path is empty")
+		return errors.New("source path is empty")
 	}
 	if len(prefixes) != 0 {
 		ok, err := CheckPathPrefixes(path, prefixes)

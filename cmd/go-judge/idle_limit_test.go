@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/criyle/go-judge/cmd/go-judge/config"
-	"github.com/gin-gonic/gin"
 )
 
 func TestIdleLimitCapability(t *testing.T) {
@@ -24,9 +23,9 @@ func TestIdleLimitCapability(t *testing.T) {
 	} {
 		param := map[string]any{"cgroupType": tc.kind, "cgroupControllers": tc.controllers}
 		conf := &config.Config{}
-		router := gin.New()
-		router.GET("/version", generateHandleVersion(conf, param))
-		router.GET("/config", generateHandleConfig(conf, param))
+		router := http.NewServeMux()
+		router.HandleFunc("/version", generateHandleVersion(conf, param))
+		router.HandleFunc("/config", generateHandleConfig(conf, param))
 		for _, path := range []string{"/version", "/config"} {
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))

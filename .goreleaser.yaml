@@ -41,7 +41,6 @@ builds:
       - goos: windows
         goarch: arm
     tags:
-      - nomsgpack
       - grpcnotrace
   - main: ./cmd/go-judge-shell
     binary: go-judge-shell
@@ -74,7 +73,6 @@ builds:
       - goos: windows
         goarch: arm
     tags:
-      - nomsgpack
       - grpcnotrace
   # - main: ./cmd/go-judge-ffi
   #   binary: go-judge-ffi

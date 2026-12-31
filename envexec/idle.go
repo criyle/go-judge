@@ -5,7 +5,7 @@ import "syscall"
 // IdleLimitError marks the instant when the monitor cancels a live group.
 type IdleLimitError struct{ at int64 }
 
-func NewIdleLimitError() *IdleLimitError { return &IdleLimitError{at: idleTime()} }
+func NewIdleLimitError() *IdleLimitError { return &IdleLimitError{at: pipeOverflowTime()} }
 func (*IdleLimitError) Error() string    { return "group idle limit exceeded" }
 
 // Cancellation can close one member's pipes before another receives SIGKILL.

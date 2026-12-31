@@ -7,12 +7,11 @@ import (
 	"testing"
 
 	"github.com/criyle/go-judge/worker"
-	"github.com/gin-gonic/gin"
 	"go.uber.org/zap/zaptest"
 )
 
 func TestRunRejectsInvalidIdleLimit(t *testing.T) {
-	router := gin.New()
+	router := http.NewServeMux()
 	NewCmdHandle(worker.New(worker.Config{}), nil, zaptest.NewLogger(t)).Register(router)
 	for _, body := range []string{
 		`{"cmd":[{},{}],"pipeMapping":[{"in":{"fd":1},"out":{"index":1}}],"idleLimit":-1}`,

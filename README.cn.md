@@ -99,16 +99,6 @@ docker run -it --rm --privileged --shm-size=256m -p 127.0.0.1:5050:5050 --name=g
 
 从 [Release](https://github.com/criyle/go-judge/releases) 下载 `go-judge-shell` 。运行将连接本地 `go-judge` 沙箱服务并开启一个容器内的终端用于调试。
 
-### 交互管道输出限制
-
-当 `/version` 中的 `pipeTransferLimit` 为 `true` 时，可在 `/run` 的每条 `pipeMapping` 中单独设置 `transferLimit`（字节）。省略或设为零时沿用原行为。正值会为该方向启用代理，`max` 仍只控制具名记录的留存量。
-
-正限额按代理从写入方读取的字节数计数，包括接收端退出后读取的内容。即使设置了 `proxy: false`，代理也会继续读取，直到 EOF 或超限。因此，接收端退出本身不会让写入方收到 `EPIPE`。例如，限额为 2 且 `max: 8` 时，写入 `abc` 会触发超限，记录为 `ab`，即使接收端只读取了 `a`。开始取消后，不保证限额内的数据全部送达。
-
-上游管道中尚未被代理读取的字节不计入限额。转发阻塞时，代理要等写入恢复或接收端退出后才能继续读取并检测超限。在此之前，程序可能先触发时间限制。
-
-例如，设置 `"transferLimit": 65536` 时允许恰好写入 65536 字节。检测到第 65537 字节时停止转发并取消整组。写入方（`in.index`）返回 `Output Limit Exceeded`。仅管道超限时，`exitOrder` 为负数，`-(i+1)` 表示从零开始的第 `i` 条映射（第一条为 `-1`）。被连带终止的进程返回 `Group Cancelled`。其他结果的 `exitOrder` 仍是从 1 开始的退出顺序，0 表示未知。
-
 ### /run 接口返回状态
 
 - Accepted: 程序在资源限制内正常退出
@@ -119,6 +109,7 @@ docker run -it --rm --privileged --shm-size=256m -p 127.0.0.1:5050:5050 --name=g
 - Output Limit Exceeded:
   - 超出 `pipeCollector` 限制
   - 或者超出 `-output-limit` 最大输出限制
+  - 写入管道的数据超过该方向的 `transferLimit`
 - File Error:
   - `copyIn` 指定文件不存在
   - 或者 `copyIn` 指定文件大小超出沙箱文件系统限制
@@ -126,8 +117,7 @@ docker run -it --rm --privileged --shm-size=256m -p 127.0.0.1:5050:5050 --name=g
 - Non Zero Exit Status: 程序用非 0 返回值退出
 - Signalled: 程序收到结束信号而退出（例如 `SIGSEGV`）
 - Dangerous Syscall: 程序调用了被 seccomp 过滤器拒绝的系统调用。Linux 默认启用内置过滤器。
-- Group Cancelled
-  同组其他进程的管道输出超限，导致本进程被终止。
+- Group Cancelled: 同组其他进程的管道输出超限，导致本进程被终止。
 - Internal Error:
   - 指定程序路径不存在
   - 或者容器创建失败（比如使用非特权 docker）

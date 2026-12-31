@@ -95,16 +95,6 @@ You can find [more available configuration here](https://docs.goj.ac/configurati
 
 Download `go-judge-shell` from [Release](https://github.com/criyle/go-judge/releases) and run. It will connect local `go-judge`, and open an interactive shell in the container for debugging purpose.
 
-### Per-pipe output limit
-
-When `/version` reports `pipeTransferLimit: true`, each `pipeMapping` entry in `/run` can set its own `transferLimit` in bytes. Zero or omission preserves the existing behavior. A positive limit enables a proxy for that direction. The separate `max` setting controls the size of the named recording.
-
-A positive limit counts bytes read from the writer by the proxy, including bytes read after the receiver exits. This applies even with `proxy: false`. The proxy keeps draining until EOF or overflow, so a reader exiting does not by itself cause the writer to see `EPIPE`. For example, with a limit of 2 and `max: 8`, writing `abc` exceeds the limit and the trace contains `ab`, even if the receiver reads only `a`. Delivery of the entire allowed prefix is not guaranteed once cancellation begins.
-
-Bytes still queued upstream do not count. If forwarding blocks, the proxy can detect further output only after the write resumes or the receiver exits. An independent time limit may fire first.
-
-With `"transferLimit": 65536`, exactly 65536 bytes are allowed. Detecting byte 65537 stops forwarding and cancels the group. The writer (`in.index`) receives `Output Limit Exceeded`. Only pipe overflows use a negative `exitOrder`: `-(i+1)` identifies zero-based mapping `i` (`-1` for the first mapping). A peer killed by this cancellation receives `Group Cancelled`. Other results retain their 1-based completion order or zero if unknown.
-
 ### Return Status
 
 - Accepted: Program exited with status code 0 within time & memory limits
@@ -115,6 +105,7 @@ With `"transferLimit": 65536`, exactly 65536 bytes are allowed. Detecting byte 6
 - Output Limit Exceeded:
   - Program output more than pipeCollector limits
   - Or, program output more than output-limit
+  - A command exceeded `transferLimit` on an outgoing pipe.
 - File Error:
   - CopyIn file is not existed
   - Or, CopyIn file too large for container file system
@@ -122,8 +113,7 @@ With `"transferLimit": 65536`, exactly 65536 bytes are allowed. Detecting byte 6
 - Non Zero Exit Status: Program exited with non 0 status code within time & memory limits
 - Signalled: Program exited with signal (e.g. `SIGSEGV`)
 - Dangerous Syscall: The program attempted a syscall denied by seccomp. Linux uses the built-in filter by default.
-- Group Cancelled
-  Another command exceeded a pipe transfer limit and caused this process to be terminated.
+- Group Cancelled: Another command exceeded a pipe transfer limit and caused this process to be terminated.
 - Internal Error:
   - Program is not exist
   - Or, container create not successful (e.g. not privileged docker)

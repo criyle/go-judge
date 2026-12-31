@@ -23,7 +23,10 @@ func TestSeccomp_DeniesRestrictedSyscalls(t *testing.T) {
 #include <fstream>
 #include <iostream>
 #include <linux/sched.h>
+#include <linux/seccomp.h>
+#include <sys/prctl.h>
 #include <string>
+#include <sys/ioctl.h>
 #include <sys/personality.h>
 #include <sys/ptrace.h>
 #include <sys/socket.h>
@@ -91,8 +94,15 @@ int main() {
     check("socket_AF_RXRPC", rxrpcSocket);
     if (rxrpcSocket >= 0) close(rxrpcSocket);
 
-    // Invalid arguments should reach the kernel. EPERM would indicate that
-    // the inherited seccomp filter denied the syscall first.
+    // Invalid arguments distinguish workload denials from kernel validation.
+    errno = 0;
+    check("seccomp", syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, nullptr));
+    errno = 0;
+    check("pr_set_seccomp", prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, 0UL, 0UL, 0UL));
+    errno = 0;
+    check("pr_get_seccomp", prctl(PR_GET_SECCOMP, 0UL, 0UL, 0UL, 0UL));
+    errno = 0;
+    check("tiocsctty", syscall(SYS_ioctl, -1, TIOCSCTTY, 0));
     errno = 0;
     check("clone3", syscall(SYS_clone3, nullptr, 0));
     errno = 0;
@@ -182,12 +192,16 @@ int main() {
 			t.Errorf("%s: got errno %d, want success; output=%q", name, got[name], result.Files["stdout"])
 		}
 	}
-	if got["seccomp_filters"] <= baselineFilters {
-		t.Errorf("sandbox has %d seccomp filters, want more than host baseline %d; output=%q", got["seccomp_filters"], baselineFilters, result.Files["stdout"])
+	if got["seccomp_filters"] != baselineFilters+2 {
+		t.Errorf("sandbox has %d filters, want host baseline %d plus two", got["seccomp_filters"], baselineFilters)
 	}
-	for _, name := range []string{"clone3", "unshare"} {
-		if got[name] == 1 {
-			t.Errorf("%s was denied by seccomp; output=%q", name, result.Files["stdout"])
+	for name, want := range map[string]syscall.Errno{
+		"clone3": syscall.ENOSYS, "unshare": syscall.EPERM,
+		"seccomp": syscall.EPERM, "pr_set_seccomp": syscall.EPERM,
+		"pr_get_seccomp": 0, "tiocsctty": syscall.EBADF,
+	} {
+		if value, ok := got[name]; !ok || value != int(want) {
+			t.Errorf("%s: got errno %d, want %d", name, got[name], want)
 		}
 	}
 }
@@ -282,4 +296,45 @@ func postSeccompRequest(t *testing.T, client *http.Client, request Request) []Re
 		t.Fatalf("expected one result, got %d", len(results))
 	}
 	return results
+}
+
+func TestSeccomp_IoctlWithAndWithoutTTY(t *testing.T) {
+	const python = "/usr/bin/python3"
+	if _, err := os.Stat(python); os.IsNotExist(err) {
+		t.Skip("python3 unavailable")
+	}
+	// TCGETS should distinguish a pipe from a real terminal. TIOCGWINSZ
+	// must be denied by the policy even on a terminal that supports it.
+	const check = `import errno, os, sys
+tty = sys.argv[1] == "true"
+for fd in (0, 1, 2):
+    if os.isatty(fd) != tty:
+        raise RuntimeError("unexpected tty state on fd %d" % fd)
+try:
+    os.get_terminal_size(1)
+except OSError as e:
+    if e.errno != errno.EPERM:
+        raise
+else:
+    raise RuntimeError("unexpected TIOCGWINSZ success")
+print("ok")
+`
+	client := &http.Client{Timeout: 20 * time.Second}
+	for _, tty := range []bool{false, true} {
+		t.Run(fmt.Sprintf("tty=%t", tty), func(t *testing.T) {
+			cmd := Cmd{
+				Args:     []string{python, "-c", check, strconv.FormatBool(tty)},
+				Tty:      tty,
+				Files:    []*CmdFile{{Content: "\n"}, {Name: "stdout", Max: 4096}, {Name: "stderr", Max: 4096}},
+				CPULimit: 2e9, MemoryLimit: 128 << 20, ProcLimit: 10,
+			}
+			r := postSeccompRequest(t, client, Request{Cmd: []Cmd{cmd}})[0]
+			if tty && r.Status == "Internal Error" && strings.Contains(r.Error, "ioctl: input/output error") {
+				t.Skipf("host cannot establish a controlling TTY: %s", r.Error)
+			}
+			if r.Status != "Accepted" || strings.TrimSpace(r.Files["stdout"]) != "ok" {
+				t.Fatalf("status=%s error=%s files=%q", r.Status, r.Error, r.Files)
+			}
+		})
+	}
 }

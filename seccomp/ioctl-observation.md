@@ -1,5 +1,10 @@
 # Compiler and program ioctl observation
 
+The inherited policy permits the same six requests during startup and workload
+execution, with pipes or PTYs. The launcher uses `TIOCSCTTY` for TTY setup.
+The workload filter leaves this request subject to normal kernel permission
+checks. The observations below describe how the list was chosen.
+
 ## Method
 
 - Host: Linux, x86_64.
@@ -49,3 +54,49 @@ Counts are calls, not unique argument pointers. `—` means no ioctl call was re
 - The original PHP command exited 0, but this host has short PHP tags disabled, so the sample source was printed instead of executed. Running the same sample with `short_open_tag=On` printed `3` and exited 0.
 - All other original compile and run commands exited 0; the arithmetic samples printed `3` (with expected newline differences).
 - This traces the language samples directly on the Debian host. It does not exercise go-judge's seccomp filter or its PTY-enabled mode.
+
+## Follow-up with go-judge on Linux amd64
+
+Temporary `-seccomp-conf` overrides replaced the previous `ioctl` rule with
+one full-width equality rule per permitted request. All other rules stayed
+unchanged. The four requests observed above were insufficient for the
+integration suite.
+
+- The Hydro Python and Python 3 cases failed to open the compiled file.
+  A separate trace of Python loading bytecode showed `FIOCLEX` (`0x5451`).
+- The TTY sanity case failed during process setup. The sandbox uses
+  `TIOCSCTTY` (`0x540e`) to establish a controlling terminal.
+
+Adding both requests to the four observed above passed all 28 Hydro cases
+and 13 other integration suites, including the TTY case. This establishes
+compatibility for that test run only. Other runtimes, architectures and
+interactive programs may require additional requests.
+
+## Comparing pipe and PTY requests
+
+On Linux amd64, the 28 Hydro cases were run through a local judge with
+the same compile and run commands, newline input and output collectors.
+The paired runs varied the request's `tty` flag. The previous profile
+provided a baseline for observing calls that the six-request policy
+would deny. All 28 cases passed with each mode, including a separate
+untraced PTY run with the new profile.
+
+| Observation with the previous profile | Pipes | `tty: true` |
+| --- | --- | --- |
+| `TIOCSCTTY` during sandbox setup | 0 | 52 successful |
+| `TIOCGWINSZ` in workloads | 9 returned `ENOTTY` | 50 successful |
+| `TCSETS` in workloads | 0 | 6 successful |
+| `TIOCGPTN` in Node.js | 0 | 2 returned `ENOTTY` |
+
+The judge also used `TIOCGPTN` and `TIOCSPTLCK` to prepare the PTY master
+outside the workload filter. That setup does not require granting those
+requests to submitted programs.
+
+The full runs used `strace -ff --seccomp-bpf`. To capture requests rejected
+by the filter, Bash, Node.js, C++ and Python 3 were traced again without
+`--seccomp-bpf`. The new profile returned `EPERM` for workload requests
+including `TIOCGWINSZ`, `TCSETS` and `TIOCGPTN` in PTY mode. The programs
+still produced the expected output. Programs that rely on these operations
+can behave differently. The integration test
+`TestSeccomp_IoctlWithAndWithoutTTY` checks terminal detection and the
+window-size denial in both modes.

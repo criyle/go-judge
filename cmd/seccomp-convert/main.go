@@ -9,7 +9,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/elastic/go-seccomp-bpf/arch"
+	"github.com/criyle/go-seccomp"
 	"golang.org/x/sys/unix"
 )
 
@@ -37,13 +37,14 @@ type selector struct {
 }
 
 type arg struct {
-	Index uint32 `json:"index"`
-	Value uint64 `json:"value"`
-	Op    string `json:"op"`
+	Index    uint32 `json:"index"`
+	Value    uint64 `json:"value"`
+	ValueTwo uint64 `json:"valueTwo"`
+	Op       string `json:"op"`
 }
 
 type targetArchitecture struct {
-	name       string
+	name       seccomp.Arch
 	mobyArches map[string]bool
 }
 
@@ -61,10 +62,10 @@ type generatedCondition struct {
 }
 
 var targetArchitectures = []targetArchitecture{
-	{name: "x86_64", mobyArches: map[string]bool{"amd64": true}},
-	{name: "i386", mobyArches: map[string]bool{"x86": true}},
-	{name: "aarch64", mobyArches: map[string]bool{"arm64": true}},
-	{name: "arm", mobyArches: map[string]bool{"arm": true}},
+	{name: seccomp.AMD64, mobyArches: map[string]bool{"amd64": true}},
+	{name: seccomp.I386, mobyArches: map[string]bool{"x86": true}},
+	{name: seccomp.ARM64, mobyArches: map[string]bool{"arm64": true}},
+	{name: seccomp.ARM, mobyArches: map[string]bool{"arm": true}},
 }
 
 // These syscall groups are intentionally stricter than the Moby baseline.
@@ -142,9 +143,43 @@ var deniedSyscalls = func() map[string]bool {
 	return denied
 }()
 
+var operations = map[string]string{
+	"SCMP_CMP_EQ":        "Equal",
+	"SCMP_CMP_NE":        "NotEqual",
+	"SCMP_CMP_LT":        "LessThan",
+	"SCMP_CMP_LE":        "LessOrEqual",
+	"SCMP_CMP_GT":        "GreaterThan",
+	"SCMP_CMP_GE":        "GreaterOrEqual",
+	"SCMP_CMP_MASKED_EQ": "MaskedEqual",
+}
+
+// Validate before truncating the output. Repeated indices have
+// runtime-specific semantics and cannot be translated unambiguously.
+func validateArgs(groups []group) error {
+	for i, g := range groups {
+		if g.Action != "SCMP_ACT_ALLOW" {
+			continue
+		}
+		var seen [6]bool
+		for _, a := range g.Args {
+			if a.Index >= 6 || seen[a.Index] {
+				return fmt.Errorf("group %d: invalid or repeated argument index %d", i, a.Index)
+			}
+			seen[a.Index] = true
+			if _, ok := operations[a.Op]; !ok {
+				return fmt.Errorf("group %d: unsupported Moby comparison: %s", i, a.Op)
+			}
+			if a.Op == "SCMP_CMP_MASKED_EQ" && a.ValueTwo&^a.Value != 0 {
+				return fmt.Errorf("group %d: SCMP_CMP_MASKED_EQ valueTwo has bits outside the mask", i)
+			}
+		}
+	}
+	return nil
+}
+
 func main() {
 	in := flag.String("input", "seccomp/moby-default.json", "Moby profile")
-	out := flag.String("output", "seccomp/moby.yaml", "architecture-aware Elastic seccomp YAML profile")
+	out := flag.String("output", "seccomp/moby.yaml", "architecture-aware seccomp YAML profile")
 	flag.Parse()
 
 	f, err := os.Open(*in)
@@ -158,6 +193,10 @@ func main() {
 		fatal(err)
 	}
 
+	if err := validateArgs(p.Syscalls); err != nil {
+		fatal(err)
+	}
+
 	o, err := os.Create(*out)
 	if err != nil {
 		fatal(err)
@@ -168,14 +207,14 @@ func main() {
 		}
 	}()
 
-	policies := make(map[string][]generatedGroup, len(targetArchitectures))
+	writeProfile(o, p.Syscalls)
+}
+
+func writeProfile(o io.Writer, syscalls []group) {
+	policies := make(map[seccomp.Arch][]generatedGroup, len(targetArchitectures))
 	var order []string
 	for _, target := range targetArchitectures {
-		info, err := arch.GetInfo(target.name)
-		if err != nil {
-			fatal(err)
-		}
-		groups := generatePolicy(p.Syscalls, target, info)
+		groups := generatePolicy(syscalls, target)
 		policies[target.name] = groups
 		for _, group := range groups {
 			if !contains(order, group.key) {
@@ -196,32 +235,64 @@ func main() {
 	fmt.Fprintln(o, "  syscalls:")
 	fmt.Fprintln(o, "    - names: [copy_file_range]\n      action: errno\n      errno: ENOSYS")
 	fmt.Fprintln(o, "    - names: [sendfile, splice]\n      action: errno\n      errno: EINVAL")
+	// Match the kernel's int option before Moby's general prctl allow.
+	fmt.Fprintf(o, `    # Both launch paths install filters via seccomp(2), never PR_SET_SECCOMP.
+    - names_with_args:
+        - name: prctl
+          arguments:
+            - position: 0
+              width: 32
+              operation: Equal
+              value: %d
+      action: errno
+      errno: EPERM
+`, unix.PR_SET_SECCOMP)
 	writePolicyGroups(o, commonGroups(order, base), "    ")
 	fmt.Fprintln(o, "architectures:")
 	for _, target := range targetArchitectures {
 		fmt.Fprintf(o, "  %s:\n    syscalls:\n", target.name)
-		info, _ := arch.GetInfo(target.name) // already validated above
-		if _, ok := info.SyscallNames["sendfile64"]; ok {
+		if _, ok := target.name.Number("sendfile64"); ok {
 			fmt.Fprintln(o, "      - names: [sendfile64]\n        action: errno\n        errno: EINVAL")
 		}
 		writePolicyGroups(o, additionalGroups(order, policies[target.name], base), "      ")
 	}
+	// CLONE_NEWTIME overlaps the signal byte of legacy clone. It is only
+	// meaningful for clone3 and unshare, both handled separately.
+	const namespaces = unix.CLONE_NEWCGROUP | unix.CLONE_NEWIPC | unix.CLONE_NEWNET |
+		unix.CLONE_NEWNS | unix.CLONE_NEWPID | unix.CLONE_NEWUSER | unix.CLONE_NEWUTS
+	fmt.Fprintf(o, `workload:
+  default_action: allow
+  base:
+    syscalls:
+      # Let libc fall back to clone, whose flags are visible to seccomp.
+      - names: [clone3]
+        action: errno
+        errno: ENOSYS
+      # The launcher has installed the final filter via seccomp(2).
+      - names: [unshare, seccomp]
+        names_with_args:
+          - name: clone
+            arguments:
+              - position: 0
+                operation: BitsSet
+                value: %#x
+        action: errno
+        errno: EPERM
+`, namespaces)
 }
 
-func generatePolicy(groups []group, target targetArchitecture, info *arch.Info) []generatedGroup {
+func generatePolicy(groups []group, target targetArchitecture) []generatedGroup {
 	var generated []generatedGroup
 	for groupIndex, g := range groups {
 		if !includeGroup(g, target) || g.Action != "SCMP_ACT_ALLOW" || len(g.Names) == 0 {
 			continue
 		}
 		if len(g.Args) == 0 {
-			names := validNamesForTarget(g.Names, target, info)
+			names := validNames(g.Names, target.name)
 			names = withoutName(names, "socketcall")
 			names = withoutName(names, "socket")
 			names = withoutName(names, "socketpair")
-			// Keep ordinary ioctl operations, while denying terminal input
-			// injection and Linux virtual-console requests proactively. Submitted
-			// workloads do not need either request.
+			// Replace Moby's ioctl rules with the request allowlist below.
 			names = withoutName(names, "ioctl")
 			if len(names) > 0 {
 				generated = append(generated, generatedGroup{
@@ -231,10 +302,9 @@ func generatePolicy(groups []group, target targetArchitecture, info *arch.Info) 
 			}
 			continue
 		}
-		for _, name := range validNamesForTarget(g.Names, target, info) {
-			// Socket family checks are emitted below from the observed-family
-			// allowlist rather than inheriting Moby's broader family ranges.
-			if name == "socket" || name == "socketpair" {
+		for _, name := range validNames(g.Names, target.name) {
+			// Emit local socket and ioctl restrictions below.
+			if name == "socket" || name == "socketpair" || name == "socketcall" || name == "ioctl" {
 				continue
 			}
 			// The container init and the CLONE_INTO_CGROUP path both require
@@ -243,14 +313,13 @@ func generatePolicy(groups []group, target targetArchitecture, info *arch.Info) 
 			if name == "clone" && len(g.Args) > 0 {
 				continue
 			}
-			for _, a := range g.Args {
-				argCopy := a
-				generated = append(generated, generatedGroup{
-					key:  fmt.Sprintf("group-%d-%s-%d-%d-%s", groupIndex, name, a.Index, a.Value, a.Op),
-					name: name,
-					args: []arg{argCopy},
-				})
-			}
+			// One source rule per syscall. Conditions on distinct arguments
+			// must all match before the rule can allow the call.
+			generated = append(generated, generatedGroup{
+				key:  fmt.Sprintf("group-%d-%s", groupIndex, name),
+				name: name,
+				args: append([]arg(nil), g.Args...),
+			})
 		}
 	}
 	var socketFamilyConditions []generatedCondition
@@ -262,7 +331,7 @@ func generatePolicy(groups []group, target targetArchitecture, info *arch.Info) 
 		{name: "AF_INET", value: unix.AF_INET},
 		{name: "AF_INET6", value: unix.AF_INET6},
 	} {
-		if _, ok := info.SyscallNames["socket"]; ok {
+		if _, ok := target.name.Number("socket"); ok {
 			socketFamilyConditions = append(socketFamilyConditions, generatedCondition{
 				name: "socket",
 				args: []arg{{Index: 0, Value: family.value, Op: "SCMP_CMP_EQ"}},
@@ -275,34 +344,45 @@ func generatePolicy(groups []group, target targetArchitecture, info *arch.Info) 
 			conditions: socketFamilyConditions,
 		})
 	}
-	if _, ok := info.SyscallNames["socketpair"]; ok {
+	if _, ok := target.name.Number("socketpair"); ok {
 		generated = append(generated, generatedGroup{
 			key:  "socketpair-AF_UNIX",
 			name: "socketpair",
 			args: []arg{{Index: 0, Value: unix.AF_UNIX, Op: "SCMP_CMP_EQ"}},
 		})
 	}
-	if _, ok := info.SyscallNames["ioctl"]; ok {
-		generated = append(generated, generatedGroup{
-			key:  "restricted-ioctl",
-			name: "ioctl",
-			args: []arg{
-				{Index: 1, Value: unix.TIOCSTI, Op: "SCMP_CMP_NE"},   // TIOCSTI
-				{Index: 1, Value: unix.TIOCLINUX, Op: "SCMP_CMP_NE"}, // TIOCLINUX
-			},
-		})
+	if _, ok := target.name.Number("ioctl"); ok {
+		// Linux request numbers shared by all four target ABIs. Each
+		// alternative compares the full 64-bit argument, including its
+		// upper word. See seccomp/ioctl-observation.md.
+		ioctl := generatedGroup{key: "restricted-ioctl"}
+		for _, request := range []uint64{
+			0x5401, // TCGETS
+			0x540e, // TIOCSCTTY
+			0x540f, // TIOCGPGRP
+			0x541b, // FIONREAD (TIOCINQ)
+			0x5421, // FIONBIO
+			0x5451, // FIOCLEX
+		} {
+			ioctl.conditions = append(ioctl.conditions, generatedCondition{
+				name: "ioctl",
+				args: []arg{{Index: 1, Value: request, Op: "SCMP_CMP_EQ"}},
+			})
+		}
+		generated = append(generated, ioctl)
 	}
 
 	// Seccomp cannot inspect the pointed-to argument array passed through
 	// socketcall, so it cannot safely validate socket/socketpair families.
 	// Deny those two legacy operations (SYS_SOCKET=1, SYS_SOCKETPAIR=8).
-	if _, ok := info.SyscallNames["socketcall"]; ok {
+	if _, ok := target.name.Number("socketcall"); ok {
 		generated = append(generated, generatedGroup{key: "socketcall", name: "socketcall", args: []arg{
+			{Index: 0, Value: 0xffffffff, Op: "SCMP_CMP_LE"},
 			{Index: 0, Value: 1, Op: "SCMP_CMP_GT"},
 			{Index: 0, Value: 8, Op: "SCMP_CMP_NE"},
 		}})
 	}
-	if _, ok := info.SyscallNames["getpgid"]; ok {
+	if _, ok := target.name.Number("getpgid"); ok {
 		generated = append(generated, generatedGroup{
 			key: "getpgid-self",
 			conditions: []generatedCondition{{
@@ -312,14 +392,14 @@ func generatePolicy(groups []group, target targetArchitecture, info *arch.Info) 
 		})
 	}
 	for _, name := range []string{"clone", "clone3", "kill", "unshare"} {
-		if _, ok := info.SyscallNames[name]; ok {
+		if _, ok := target.name.Number(name); ok {
 			generated = append(generated, generatedGroup{key: "init-" + name, names: []string{name}})
 		}
 	}
 	return generated
 }
 
-func commonGroup(key string, policies map[string][]generatedGroup) (generatedGroup, bool) {
+func commonGroup(key string, policies map[seccomp.Arch][]generatedGroup) (generatedGroup, bool) {
 	var common generatedGroup
 	first := true
 	for _, target := range targetArchitectures {
@@ -382,18 +462,23 @@ func additionalGroups(order []string, groups []generatedGroup, base map[string]g
 	return additional
 }
 
+// Only allow groups reach this writer. Emit conditional matches before
+// long name lists, preserving order within each kind. The caller emits
+// errno exceptions first and keeps base and ABI sections separate.
 func writePolicyGroups(w io.Writer, groups []generatedGroup, indent string) {
 	for _, group := range groups {
 		if group.key == "restricted-ioctl" {
-			fmt.Fprintf(w, "%s# TIOCSTI and TIOCLINUX are not used by go-judge or its workload corpus;\n", indent)
-			fmt.Fprintf(w, "%s# deny them proactively as defense in depth.\n", indent)
+			fmt.Fprintf(w, "%s# Full-width ioctl allowlist: TCGETS, TIOCSCTTY, TIOCGPGRP, FIONREAD, FIONBIO, FIOCLEX.\n", indent)
 		}
 		if len(group.conditions) > 0 {
 			writeConditions(w, group.conditions, indent)
-		} else if len(group.args) == 0 {
-			writeNames(w, group.names, indent)
-		} else {
+		} else if len(group.args) > 0 {
 			writeArgs(w, group.name, group.args, indent)
+		}
+	}
+	for _, group := range groups {
+		if len(group.names) > 0 {
+			writeNames(w, group.names, indent)
 		}
 	}
 }
@@ -511,31 +596,14 @@ func includeGroup(g group, target targetArchitecture) bool {
 	return true
 }
 
-func validNames(names []string, info *arch.Info) []string {
+func validNames(names []string, arch seccomp.Arch) []string {
 	valid := make([]string, 0, len(names))
 	for _, name := range names {
-		if _, ok := info.SyscallNames[name]; ok && !deniedSyscalls[name] {
+		if _, ok := arch.Number(name); ok && !deniedSyscalls[name] {
 			valid = append(valid, name)
 		}
 	}
 	return valid
-}
-
-// Issue #202: Moby and libseccomp use the generic syscall name newfstatat for aarch64's
-// syscall 79. The architecture table used by go-seccomp-bpf calls that syscall
-// fstatat, so emit the name understood by the runtime for that architecture.
-func validNamesForTarget(names []string, target targetArchitecture, info *arch.Info) []string {
-	if target.name != "aarch64" {
-		return validNames(names, info)
-	}
-	translated := make([]string, 0, len(names))
-	for _, name := range names {
-		if name == "newfstatat" {
-			name = "fstatat"
-		}
-		translated = append(translated, name)
-	}
-	return validNames(translated, info)
 }
 
 func writeNames(w io.Writer, names []string, indent string) {
@@ -551,24 +619,26 @@ func writeArgs(w io.Writer, name string, args []arg, indent string) {
 }
 
 func writeConditions(w io.Writer, conditions []generatedCondition, indent string) {
-	op := map[string]string{
-		"SCMP_CMP_EQ":        "Equal",
-		"SCMP_CMP_NE":        "NotEqual",
-		"SCMP_CMP_LT":        "LessThan",
-		"SCMP_CMP_LE":        "LessOrEqual",
-		"SCMP_CMP_GT":        "GreaterThan",
-		"SCMP_CMP_GE":        "GreaterOrEqual",
-		"SCMP_CMP_MASKED_EQ": "BitsSet",
-	}
 	fmt.Fprintf(w, "%s- names_with_args:\n", indent)
 	for _, condition := range conditions {
 		fmt.Fprintf(w, "%s    - name: %s\n%s      arguments:\n", indent, condition.name, indent)
 		for _, a := range condition.args {
-			operation, ok := op[a.Op]
+			operation, ok := operations[a.Op]
 			if !ok {
 				fatal(fmt.Errorf("unsupported Moby comparison: %s", a.Op))
 			}
-			fmt.Fprintf(w, "%s        - position: %d\n%s          operation: %s\n%s          value: %d\n", indent, a.Index, indent, operation, indent, a.Value)
+			value := a.Value
+			if a.Op == "SCMP_CMP_MASKED_EQ" {
+				if a.ValueTwo == 0 {
+					operation = "BitsNotSet"
+				} else {
+					value = a.ValueTwo
+				}
+			}
+			fmt.Fprintf(w, "%s        - position: %d\n%s          operation: %s\n%s          value: %d\n", indent, a.Index, indent, operation, indent, value)
+			if operation == "MaskedEqual" {
+				fmt.Fprintf(w, "%s          mask: %d\n", indent, a.Value)
+			}
 		}
 	}
 	fmt.Fprintf(w, "%s  action: allow\n", indent)

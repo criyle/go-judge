@@ -7,7 +7,7 @@ import (
 
 	"github.com/criyle/go-sandbox/container"
 	"github.com/criyle/go-sandbox/pkg/mount"
-	"github.com/goccy/go-yaml"
+	"go.yaml.in/yaml/v3"
 )
 
 // Mount defines single mount point configuration.
@@ -47,7 +47,22 @@ func readMountConfig(p string) (*Mounts, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := yaml.Unmarshal(d, &m); err != nil {
+	if err := decodeConfig(d, &m); err != nil {
+		return nil, err
+	}
+	// Keep the public Mounts fields as int, but reject lossy conversions
+	// from YAML before using them as Linux credentials.
+	var ids struct {
+		UID yaml.Node `yaml:"uid"`
+		GID yaml.Node `yaml:"gid"`
+	}
+	if err := yaml.Unmarshal(d, &ids); err != nil {
+		return nil, err
+	}
+	if _, err := unsignedField(&ids.UID, "uid", 32); err != nil {
+		return nil, err
+	}
+	if _, err := unsignedField(&ids.GID, "gid", 32); err != nil {
 		return nil, err
 	}
 	return &m, nil

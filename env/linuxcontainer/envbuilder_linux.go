@@ -8,9 +8,10 @@ import (
 
 // Config specifies configuration to build environment builder
 type Config struct {
-	Builder         EnvironmentBuilder
-	CgroupPool      CgroupPool
-	WorkDir         string
+	Builder    EnvironmentBuilder
+	CgroupPool CgroupPool
+	WorkDir    string
+	// Deprecated: ignored. Configure filters on the container builder.
 	Seccomp         []syscall.SockFilter
 	CPURate         bool
 	MemorySwapLimit bool
@@ -21,7 +22,6 @@ type environmentBuilder struct {
 	builder         EnvironmentBuilder
 	cgPool          CgroupPool
 	workDir         string
-	seccomp         []syscall.SockFilter
 	cpuRate         bool
 	memorySwapLimit bool
 	cgFd            bool
@@ -33,7 +33,6 @@ func NewEnvBuilder(c Config) pool.EnvBuilder {
 		builder:         c.Builder,
 		cgPool:          c.CgroupPool,
 		workDir:         c.WorkDir,
-		seccomp:         c.Seccomp,
 		cpuRate:         c.CPURate,
 		memorySwapLimit: c.MemorySwapLimit,
 		cgFd:            c.CgroupFd,
@@ -52,7 +51,6 @@ func (b *environmentBuilder) Build() (pool.Environment, error) {
 		workDir:         b.workDir,
 		cpuRate:         b.cpuRate,
 		memorySwapLimit: b.memorySwapLimit,
-		seccomp:         b.seccomp,
 		cgFd:            b.cgFd,
 	}, nil
 }

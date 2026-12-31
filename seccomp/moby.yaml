@@ -1,6 +1,104 @@
 default_action: errno
 base:
   syscalls:
+    - names: [copy_file_range]
+      action: errno
+      errno: ENOSYS
+    - names: [sendfile, splice]
+      action: errno
+      errno: EINVAL
+    # Both launch paths install filters via seccomp(2), never PR_SET_SECCOMP.
+    - names_with_args:
+        - name: prctl
+          arguments:
+            - position: 0
+              width: 32
+              operation: Equal
+              value: 22
+      action: errno
+      errno: EPERM
+    - names_with_args:
+        - name: socket
+          arguments:
+            - position: 0
+              operation: Equal
+              value: 1
+        - name: socket
+          arguments:
+            - position: 0
+              operation: Equal
+              value: 2
+        - name: socket
+          arguments:
+            - position: 0
+              operation: Equal
+              value: 10
+      action: allow
+    - names_with_args:
+        - name: socketpair
+          arguments:
+            - position: 0
+              operation: Equal
+              value: 1
+      action: allow
+    # 32-bit ioctl allowlist: TCGETS, TCGETS2, TIOCSCTTY, TIOCGPGRP, TIOCGWINSZ, FIONREAD, FIONBIO, FIOCLEX.
+    - names_with_args:
+        - name: ioctl
+          arguments:
+            - position: 1
+              operation: Equal
+              value: 21505
+              width: 32
+        - name: ioctl
+          arguments:
+            - position: 1
+              operation: Equal
+              value: 2150388778
+              width: 32
+        - name: ioctl
+          arguments:
+            - position: 1
+              operation: Equal
+              value: 21518
+              width: 32
+        - name: ioctl
+          arguments:
+            - position: 1
+              operation: Equal
+              value: 21519
+              width: 32
+        - name: ioctl
+          arguments:
+            - position: 1
+              operation: Equal
+              value: 21523
+              width: 32
+        - name: ioctl
+          arguments:
+            - position: 1
+              operation: Equal
+              value: 21531
+              width: 32
+        - name: ioctl
+          arguments:
+            - position: 1
+              operation: Equal
+              value: 21537
+              width: 32
+        - name: ioctl
+          arguments:
+            - position: 1
+              operation: Equal
+              value: 21585
+              width: 32
+      action: allow
+    - names_with_args:
+        - name: getpgid
+          arguments:
+            - position: 0
+              operation: Equal
+              value: 0
+      action: allow
     - names:
         - accept4
         - adjtimex
@@ -224,57 +322,11 @@ base:
         - write
         - writev
       action: allow
-    - names_with_args:
-        - name: socket
-          arguments:
-            - position: 0
-              operation: Equal
-              value: 1
-        - name: socket
-          arguments:
-            - position: 0
-              operation: Equal
-              value: 2
-        - name: socket
-          arguments:
-            - position: 0
-              operation: Equal
-              value: 10
-      action: allow
-    - names_with_args:
-        - name: socketpair
-          arguments:
-            - position: 0
-              operation: Equal
-              value: 1
-      action: allow
-    # TIOCSTI and TIOCLINUX are not used by go-judge or its workload corpus;
-    # deny them proactively as defense in depth.
-    - names_with_args:
-        - name: ioctl
-          arguments:
-            - position: 1
-              operation: NotEqual
-              value: 21522
-            - position: 1
-              operation: NotEqual
-              value: 21532
-      action: allow
-    - names_with_args:
-        - name: getpgid
-          arguments:
-            - position: 0
-              operation: Equal
-              value: 0
-      action: allow
     - names:
         - clone
       action: allow
     - names:
         - clone3
-      action: allow
-    - names:
-        - kill
       action: allow
     - names:
         - unshare
@@ -334,6 +386,22 @@ architectures:
         action: allow
   i386:
     syscalls:
+      - names: [sendfile64]
+        action: errno
+        errno: EINVAL
+      - names_with_args:
+          - name: socketcall
+            arguments:
+              - position: 0
+                operation: LessOrEqual
+                value: 4294967295
+              - position: 0
+                operation: GreaterThan
+                value: 1
+              - position: 0
+                operation: NotEqual
+                value: 8
+        action: allow
       - names:
           - access
           - alarm
@@ -371,7 +439,6 @@ architectures:
           - getrlimit
           - getuid32
           - inotify_init
-          - io_pgetevents_time64
           - ipc
           - lchown
           - lchown32
@@ -399,7 +466,6 @@ architectures:
           - sched_rr_get_interval_time64
           - select
           - semtimedop_time64
-          - sendfile64
           - setfsgid32
           - setfsuid32
           - setgid32
@@ -431,49 +497,23 @@ architectures:
           - vfork
           - waitpid
         action: allow
-      - names_with_args:
-          - name: socketcall
-            arguments:
-              - position: 0
-                operation: GreaterThan
-                value: 1
-              - position: 0
-                operation: NotEqual
-                value: 8
-        action: allow
   aarch64:
     syscalls:
       - names:
           - accept
-          - clock_adjtime64
-          - clock_getres_time64
-          - clock_gettime64
-          - clock_nanosleep_time64
           - fadvise64
-          - futex_time64
           - getrlimit
-          - io_pgetevents_time64
           - mmap
-          - mq_timedreceive_time64
-          - mq_timedsend_time64
-          - fstatat
-          - ppoll_time64
-          - pselect6_time64
-          - recvmmsg_time64
-          - rt_sigtimedwait_time64
-          - sched_rr_get_interval_time64
+          - newfstatat
           - semop
           - semtimedop
-          - semtimedop_time64
           - sync_file_range
-          - timer_gettime64
-          - timer_settime64
-          - timerfd_gettime64
-          - timerfd_settime64
-          - utimensat_time64
         action: allow
   arm:
     syscalls:
+      - names: [sendfile64]
+        action: errno
+        errno: EINVAL
       - names:
           - accept
           - access
@@ -508,7 +548,6 @@ architectures:
           - getresuid32
           - getuid32
           - inotify_init
-          - io_pgetevents_time64
           - lchown
           - lchown32
           - link
@@ -537,7 +576,6 @@ architectures:
           - semtimedop
           - semtimedop_time64
           - send
-          - sendfile64
           - setfsgid32
           - setfsuid32
           - setgid32
@@ -572,3 +610,21 @@ architectures:
           - cacheflush
           - set_tls
         action: allow
+workload:
+  default_action: allow
+  base:
+    syscalls:
+      # Let libc fall back to clone, whose flags are visible to seccomp.
+      - names: [clone3]
+        action: errno
+        errno: ENOSYS
+      # The launcher has installed the final filter via seccomp(2).
+      - names: [unshare, seccomp]
+        names_with_args:
+          - name: clone
+            arguments:
+              - position: 0
+                operation: BitsSet
+                value: 0x7e020000
+        action: errno
+        errno: EPERM

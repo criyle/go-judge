@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"syscall"
 	"time"
 
 	"github.com/criyle/go-judge/envexec"
@@ -22,7 +21,6 @@ type environ struct {
 	container.Environment
 	cgPool          CgroupPool
 	workDir         string
-	seccomp         []syscall.SockFilter
 	cpuRate         bool
 	memorySwapLimit bool
 	cgFd            bool
@@ -103,9 +101,6 @@ func (c *environ) Execve(ctx context.Context, param envexec.ExecveParam) (envexe
 		CTTY:     param.TTY,
 		ExecFile: param.ExecFile,
 		RLimits:  rLimits.PrepareRLimit(),
-		// Seccomp is installed once by the container init. The workload
-		// inherits it and must not install another filter here.
-		Seccomp: nil,
 		SyncFunc: func(pid int) error {
 			defer close(syncDone)
 			if syncFunc != nil {

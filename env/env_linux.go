@@ -14,7 +14,6 @@ import (
 	"github.com/criyle/go-sandbox/pkg/cgroup"
 	"github.com/criyle/go-sandbox/pkg/forkexec"
 	"github.com/criyle/go-sandbox/pkg/mount"
-	sandboxseccomp "github.com/criyle/go-sandbox/pkg/seccomp"
 	"github.com/criyle/go-sandbox/runner"
 	"github.com/google/shlex"
 	"go.uber.org/zap"
@@ -62,7 +61,8 @@ func NewBuilder(c Config, logger *zap.Logger) (pool.EnvBuilder, map[string]any, 
 		ContainerUID:            cUID,
 		ContainerGID:            cGID,
 		UnshareCgroupBeforeExec: unshareCgroup,
-		Seccomp:                 sandboxseccomp.Filter(seccomp),
+		Seccomp:                 seccomp.base,
+		WorkloadSeccomp:         seccomp.workload,
 	}
 
 	cgb, ct, memorySwapLimit, err := setupCgroup(c, logger)
@@ -76,7 +76,8 @@ func NewBuilder(c Config, logger *zap.Logger) (pool.EnvBuilder, map[string]any, 
 	conf := map[string]any{
 		"cgroupType":             cgroupType,
 		"memorySwapLimitEnabled": memorySwapLimit,
-		"seccomp":                len(seccomp) > 0,
+		"seccomp":                len(seccomp.base) > 0,
+		"workloadSeccomp":        len(seccomp.workload) > 0,
 		"mount":                  m,
 		"symbolicLink":           symbolicLinks,
 		"maskedPaths":            maskPaths,
@@ -88,7 +89,7 @@ func NewBuilder(c Config, logger *zap.Logger) (pool.EnvBuilder, map[string]any, 
 		"cgroupControllers":      cgroupControllers,
 	}
 
-	if tryClone3Builder := tryClone3(c, b, cgb, cgroupType, cgroupPool, memorySwapLimit, workDir, seccomp, logger); tryClone3Builder != nil {
+	if tryClone3Builder := tryClone3(c, b, cgb, cgroupType, cgroupPool, memorySwapLimit, workDir, logger); tryClone3Builder != nil {
 		conf["clone3"] = true
 		return tryClone3Builder, conf, nil
 	}
@@ -99,7 +100,6 @@ func NewBuilder(c Config, logger *zap.Logger) (pool.EnvBuilder, map[string]any, 
 		WorkDir:         workDir,
 		CPURate:         c.EnableCPURate,
 		MemorySwapLimit: memorySwapLimit,
-		Seccomp:         nil,
 	}), conf, nil
 }
 
@@ -135,23 +135,18 @@ func prepareMountAndPaths(c Config, logger *zap.Logger) (*Mounts, *mount.Builder
 	return mc, mountBuilder, symbolicLinks, maskPaths, nil
 }
 
-func prepareSeccomp(c Config, logger *zap.Logger) ([]syscall.SockFilter, error) {
+func prepareSeccomp(c Config, logger *zap.Logger) (*seccompFilters, error) {
 	if c.NoSeccomp {
 		logger.Warn("seccomp is force-disabled")
-		return nil, nil
+		return &seccompFilters{}, nil
 	}
 	seccomp, err := readSeccompConf(c.SeccompConf)
 	if err != nil {
 		logger.Error("failed to load seccomp config", zap.String("path", c.SeccompConf), zap.Error(err))
 		return nil, fmt.Errorf("failed to load seccomp config: %w", err)
 	}
-	if seccomp != nil {
-		if c.SeccompConf == "" {
-			logger.Info("loaded embedded seccomp filter")
-		} else {
-			logger.Info("loaded seccomp filter", zap.String("path", c.SeccompConf))
-		}
-	}
+	logger.Info("loaded seccomp profile", zap.String("path", c.SeccompConf),
+		zap.Int("baseInstructions", len(seccomp.base)), zap.Int("workloadInstructions", len(seccomp.workload)))
 	return seccomp, nil
 }
 
@@ -225,7 +220,6 @@ func tryClone3(
 	cgroupPool linuxcontainer.CgroupPool,
 	memorySwapLimit bool,
 	workDir string,
-	seccomp []syscall.SockFilter,
 	logger *zap.Logger,
 ) pool.EnvBuilder {
 	major, minor := kernelVersion()
@@ -241,7 +235,6 @@ func tryClone3(
 		WorkDir:         workDir,
 		CPURate:         c.EnableCPURate,
 		MemorySwapLimit: memorySwapLimit,
-		Seccomp:         nil,
 		CgroupFd:        true,
 	})
 	e, err := b.Build()

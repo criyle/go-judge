@@ -15,16 +15,13 @@ func closePipes(ptc []pipeCollector) {
 }
 
 // runSingle runs Cmd inside the given environment and cgroup
-func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector, newStoreFile NewStoreFile, onExit *cmdExit) (result Result, err error) {
+func runSingle(pc context.Context, c *Cmd, fds []*os.File, ptc []pipeCollector, newStoreFile NewStoreFile, onExit func(int64)) (result Result, err error) {
 	m := c.Environment
 	resultFileError := func(err error, fe []FileError) {
 		result.Status = StatusFileError
 		result.Error = err.Error()
 		result.FileError = fe
 		closePipes(ptc)
-		if onExit != nil {
-			closeFiles(onExit.readers...)
-		}
 		closeFiles(fds...)
 	}
 	// copyin
@@ -85,22 +82,12 @@ func runSingleCopyIn(m Environment, copyInFiles map[string]File) ([]FileError, e
 	return copyIn(m, copyInFiles)
 }
 
-func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, onExit *cmdExit) RunnerResult {
+func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, onExit func(int64)) RunnerResult {
 	// start the cmd (they will be canceled in other goroutines)
 	ctx, cancel := context.WithCancel(pc)
 	defer cancel()
 
 	process, err := runSingleExecve(ctx, m, c, fds)
-	if onExit != nil && (len(onExit.readers) != 0 || len(onExit.heldFDs) != 0) {
-		// Keep monitored endpoints open through group cancellation. On a
-		// normal exit, close direct relay readers before peers see EOF.
-		for _, fd := range onExit.heldFDs {
-			defer fds[fd].Close()
-			fds[fd] = nil
-		}
-		defer closeFiles(onExit.readers...)
-	}
-	closeFiles(fds...)
 	if err != nil {
 		return runner.Result{
 			Status: runner.StatusRunnerError,
@@ -115,12 +102,14 @@ func runSingleWait(pc context.Context, m Environment, c *Cmd, fds []*os.File, on
 
 	result := process.Result()
 	if onExit != nil {
-		onExit.report(process.FinishedAt())
+		onExit(process.FinishedAt())
 	}
 	return result
 }
 
 func runSingleExecve(ctx context.Context, m Environment, c *Cmd, fds []*os.File) (Process, error) {
+	defer closeFiles(fds...)
+
 	extraMemoryLimit := c.ExtraMemoryLimit
 	if extraMemoryLimit == 0 {
 		extraMemoryLimit = defaultExtraMemoryLimit

@@ -25,7 +25,7 @@ func (w *waiter) Wait(ctx context.Context, u envexec.Process) bool {
 	}
 
 	if w.idle != nil {
-		defer w.idle.stop(ctx)
+		defer w.idle.stop()
 	}
 	start := time.Now()
 

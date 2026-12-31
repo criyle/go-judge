@@ -13,7 +13,6 @@ import (
 var (
 	ErrInvalidIdleLimit     = errors.New("invalid idleLimit")
 	ErrIdleLimitUnavailable = errors.New("idleLimit requires Linux cgroup CPU accounting")
-	errIdleLimit            = errors.New("group idle limit exceeded")
 )
 
 // ValidateIdleLimit checks the converted request before submitting it to a worker.
@@ -39,7 +38,7 @@ func (req *Request) ValidateIdleLimit() error {
 // interval across all live members, including the interactor.
 type idleMonitor struct {
 	mu           sync.Mutex
-	pipes        []envexec.PipeActivity
+	pipes        *envexec.PipeActivity
 	lastActivity time.Time
 	members      []idleProcess
 	limit        time.Duration
@@ -57,27 +56,22 @@ type idleProcess struct {
 }
 
 func newIdleMonitor(n, pipes int, limit time.Duration, cancel context.CancelCauseFunc) *idleMonitor {
-	m := &idleMonitor{members: make([]idleProcess, n), pipes: make([]envexec.PipeActivity, pipes), limit: limit, cancel: cancel}
+	m := &idleMonitor{members: make([]idleProcess, n), limit: limit, cancel: cancel}
 	for i := range m.members {
 		m.members[i].group = m
+	}
+	if pipes > 0 {
+		m.pipes = &envexec.PipeActivity{}
 	}
 	return m
 }
 
 // Once a participant exits, let normal EOF, exit status and time limits apply.
-func (p *idleProcess) stop(ctx context.Context) {
+func (p *idleProcess) stop() {
 	m := p.group
 	m.mu.Lock()
 	m.stopped = true
 	m.mu.Unlock()
-
-	// Don't let a cancelled process release its pipes while a peer can
-	// still exit on EOF or SIGPIPE instead of the group cancellation.
-	if context.Cause(ctx) == errIdleLimit {
-		for i := range m.members {
-			<-m.members[i].done
-		}
-	}
 }
 
 // Prorate the CPU budget when a waiter samples past the idle interval
@@ -98,10 +92,8 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 		p.since = time.Time{}
 		return
 	}
-	for i := range m.pipes {
-		if m.pipes[i].Changed() && now.After(m.lastActivity) {
-			m.lastActivity = now
-		}
+	if m.pipes != nil && m.pipes.Changed() && now.After(m.lastActivity) {
+		m.lastActivity = now
 	}
 	// CPU activity, like a transfer, starts a new window for the whole group.
 	// A peer whose counter has not moved already has a valid baseline.
@@ -141,6 +133,6 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 	}
 	if end.Sub(start) >= m.limit {
 		m.stopped = true
-		m.cancel(errIdleLimit)
+		m.cancel(envexec.NewIdleLimitError())
 	}
 }

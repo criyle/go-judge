@@ -37,11 +37,11 @@ func TestPipeWriteAfterPeerEOF(t *testing.T) {
 			}
 		}}
 		wait := func(context.Context, Process) bool { return false }
-		g := Group{
+		g := Group{Activity: &PipeActivity{},
 			Cmd: []*Cmd{{Environment: writer, Waiter: wait}, {Environment: &exitPipeEnv{}, Waiter: wait}},
 			Pipes: []Pipe{
-				{In: PipeIndex{0, 1}, Out: PipeIndex{1, 0}, Proxy: proxy, Activity: &PipeActivity{}},
-				{In: PipeIndex{1, 1}, Out: PipeIndex{0, 0}, Activity: &PipeActivity{}},
+				{In: PipeIndex{0, 1}, Out: PipeIndex{1, 0}, Proxy: proxy},
+				{In: PipeIndex{1, 1}, Out: PipeIndex{0, 0}},
 			},
 		}
 		if _, err := g.Run(t.Context()); err != nil {

@@ -7,7 +7,6 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/criyle/go-judge/envexec"
@@ -287,11 +286,8 @@ func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, cpuset
 	var rts []Result
 	cs := make([]*envexec.Cmd, 0, len(rc))
 	pipes := make([]PipeMap, 0, len(pm))
-	for i, p := range pm {
+	for _, p := range pm {
 		p.CPUSet = cpuset
-		if idle != nil {
-			p.Activity = &idle.pipes[i]
-		}
 		pipes = append(pipes, p)
 	}
 	pipeFileNames := preparePipeNames(pm, len(rc))
@@ -327,6 +323,9 @@ func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, cpuset
 		Pipes:        pipes,
 		NewStoreFile: w.fs.New,
 	}
+	if idle != nil {
+		g.Activity = idle.pipes
+	}
 	results, err := g.Run(ctx)
 	if err != nil {
 		rt.Error = err
@@ -335,10 +334,6 @@ func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, cpuset
 	rts = make([]Result, 0, len(results))
 	for i, result := range results {
 		res := w.convertResult(result, rc[i])
-		if idle != nil && context.Cause(ctx) == errIdleLimit && res.ExitStatus == int(syscall.SIGKILL) &&
-			(res.Status == envexec.StatusSignalled || res.Status == envexec.StatusTimeLimitExceeded) && res.Time <= rc[i].CPULimit {
-			res.Status = envexec.StatusIdlenessLimitExceeded
-		}
 		rts = append(rts, res)
 	}
 	rt.Results = rts

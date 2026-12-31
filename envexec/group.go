@@ -2,8 +2,6 @@ package envexec
 
 import (
 	"context"
-	"os"
-	"runtime"
 	"sort"
 
 	"golang.org/x/sync/errgroup"
@@ -21,6 +19,9 @@ type Group struct {
 
 	// NewStoreFile defines interface to create stored file
 	NewStoreFile NewStoreFile
+
+	// Activity optionally observes pipe traffic for the group.
+	Activity *PipeActivity
 }
 
 // PipeIndex defines the index of cmd and the fd of the that cmd
@@ -49,41 +50,21 @@ type Pipe struct {
 
 	// Disable no copy on Linux
 	DisableZeroCopy bool
-
-	// Activity, when set, observes progress through a monitored proxy.
-	Activity *PipeActivity `json:"-"`
-}
-
-type cmdExit struct {
-	report  func(int64)
-	readers []*os.File
-	heldFDs []int
 }
 
 // Run starts the cmd and returns exec results
 func (r *Group) Run(ctx context.Context) ([]Result, error) {
+	if r.Activity != nil {
+		if err := r.Activity.open(); err != nil {
+			return nil, err
+		}
+		defer r.Activity.close()
+	}
+
 	// prepare files
 	fds, pipeToCollect, err := prepareFds(r, r.NewStoreFile)
 	if err != nil {
 		return nil, err
-	}
-
-	var exits []cmdExit
-	for _, p := range r.Pipes {
-		if p.Activity == nil {
-			continue
-		}
-		if exits == nil {
-			exits = make([]cmdExit, len(r.Cmd))
-		}
-		in, out := &exits[p.In.Index], &exits[p.Out.Index]
-		if !p.Proxy {
-			out.readers = append(out.readers, p.Activity.src)
-		}
-		if runtime.GOOS == "linux" {
-			in.heldFDs = append(in.heldFDs, p.In.Fd)
-			out.heldFDs = append(out.heldFDs, p.Out.Fd)
-		}
 	}
 
 	// wait all cmd to finish
@@ -97,14 +78,9 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 	exitEvents := make(chan exitEvent, len(r.Cmd))
 	for i, c := range r.Cmd {
 		g.Go(func() error {
-			var exit cmdExit
-			if exits != nil {
-				exit = exits[i]
-			}
-			exit.report = func(at int64) {
+			r, err := runSingle(ctx, c, fds[i], pipeToCollect[i], r.NewStoreFile, func(at int64) {
 				exitEvents <- exitEvent{index: i, at: at}
-			}
-			r, err := runSingle(ctx, c, fds[i], pipeToCollect[i], r.NewStoreFile, &exit)
+			})
 			result[i] = r
 			if err != nil {
 				result[i].Status = StatusInternalError
@@ -127,7 +103,11 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 		}
 		return events[i].seq < events[j].seq
 	})
+	expiry, _ := context.Cause(ctx).(*IdleLimitError)
 	for order, event := range events {
+		if expiry != nil && expiry.cancelled(event.at, result[event.index], r.Cmd[event.index]) {
+			result[event.index].Status = StatusIdlenessLimitExceeded
+		}
 		result[event.index].ExitOrder = order + 1
 	}
 	return result, err

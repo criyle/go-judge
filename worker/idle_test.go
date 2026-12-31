@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/criyle/go-judge/envexec"
@@ -29,7 +28,7 @@ func TestIdleLimitCommonInterval(t *testing.T) {
 		t.Fatal("idle before both processes completed a common interval")
 	}
 	sample(1, 2100, 0)
-	if context.Cause(ctx) != errIdleLimit {
+	if !idleCancelled(ctx) {
 		t.Fatal("expected group idle cancellation")
 	}
 }
@@ -56,7 +55,7 @@ func TestIdleLimitStaggeredCPU(t *testing.T) {
 				t.Fatal("idle before a full interval after CPU activity")
 			}
 		}
-		if context.Cause(ctx) != errIdleLimit {
+		if !idleCancelled(ctx) {
 			t.Fatalf("member %d's earlier CPU burst prevented idle detection", burst)
 		}
 		cancel(nil)
@@ -76,7 +75,7 @@ func TestIdleLimitExtraTickSpike(t *testing.T) {
 			m.members[0].observe(nil, envexec.Usage{TimeValid: true, Time: cpu}, now)
 			m.members[1].observe(nil, envexec.Usage{TimeValid: true, Time: time.Duration(tick) * 200 * time.Microsecond}, now.Add(time.Millisecond))
 		}
-		if idle := context.Cause(ctx) == errIdleLimit; idle != (extra < time.Millisecond) {
+		if idle := idleCancelled(ctx); idle != (extra < time.Millisecond) {
 			t.Errorf("extra CPU %v: idle = %v", extra, idle)
 		}
 		cancel(nil)
@@ -103,7 +102,7 @@ func TestIdleLimitBackgroundCPU(t *testing.T) {
 				m.members[0].observe(nil, envexec.Usage{TimeValid: true, Time: time.Duration(i) * tc.perTick}, now)
 				m.members[1].observe(nil, envexec.Usage{TimeValid: true}, now)
 			}
-			if got := context.Cause(ctx) == errIdleLimit; got != tc.idle {
+			if got := idleCancelled(ctx); got != tc.idle {
 				t.Fatalf("idle = %t, want %t", got, tc.idle)
 			}
 		})
@@ -134,48 +133,14 @@ func TestIdleCPUStartsAfterCommunication(t *testing.T) {
 			t.Fatal("idle before the full interval following communication")
 		}
 	}
-	if context.Cause(ctx) != errIdleLimit {
+	if !idleCancelled(ctx) {
 		t.Fatal("CPU consumed before communication delayed idle cancellation")
 	}
 }
 
-type idleTestProcess struct {
-	envexec.Process
-	done chan struct{}
-}
-
-func (p idleTestProcess) Done() <-chan struct{} { return p.done }
-
-func TestIdleLimitWaitsForPeerExit(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancelCause(t.Context())
-		defer cancel(nil)
-		m := newIdleMonitor(2, 0, time.Second, cancel)
-		a, b := make(chan struct{}), make(chan struct{})
-		for _, at := range []time.Time{time.Now(), time.Now().Add(time.Second)} {
-			m.members[0].observe(a, envexec.Usage{TimeValid: true}, at)
-			m.members[1].observe(b, envexec.Usage{TimeValid: true}, at)
-		}
-		if context.Cause(ctx) != errIdleLimit {
-			t.Fatal("expected idle cancellation")
-		}
-		close(a)
-		w := waiter{idle: &m.members[0]}
-		returned := false
-		go func() {
-			w.Wait(ctx, idleTestProcess{done: a})
-			returned = true
-		}()
-		synctest.Wait()
-		if returned {
-			t.Error("first waiter released pipes before its peer exited")
-		}
-		close(b)
-		synctest.Wait()
-		if !returned {
-			t.Error("waiter did not release pipes after both exits")
-		}
-	})
+func idleCancelled(ctx context.Context) bool {
+	_, ok := context.Cause(ctx).(*envexec.IdleLimitError)
+	return ok
 }
 
 func TestIdleLimitRequiresLiveSamples(t *testing.T) {
@@ -197,13 +162,13 @@ func TestIdleLimitRequiresLiveSamples(t *testing.T) {
 			case "exited":
 				close(done)
 			case "timeout":
-				m.members[1].stop(ctx)
+				m.members[1].stop()
 			case "cancelled":
 				cancel(context.Canceled)
 			}
 			m.members[0].observe(nil, valid, start.Add(time.Second))
 			m.members[1].observe(done, valid, start.Add(time.Second))
-			if context.Cause(ctx) == errIdleLimit {
+			if idleCancelled(ctx) {
 				t.Fatal("unexpected idle cancellation")
 			}
 		})

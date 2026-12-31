@@ -58,6 +58,8 @@ func (e *execServer) Exec(ctx context.Context, req *pb.Request) (*pb.Response, e
 		code := codes.Internal
 		if errors.Is(rt.Error, worker.ErrFileNotFound) {
 			code = codes.NotFound
+		} else if errors.Is(rt.Error, worker.ErrInvalidIdleLimit) {
+			code = codes.InvalidArgument
 		} else if errors.Is(rt.Error, worker.ErrIdleLimitUnavailable) {
 			code = codes.FailedPrecondition
 		}
@@ -224,9 +226,6 @@ func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, e
 	for _, p := range r.GetPipeMapping() {
 		pm := convertPBPipeMap(p)
 		req.PipeMapping = append(req.PipeMapping, pm)
-	}
-	if err := req.ValidateIdleLimit(); err != nil {
-		return nil, err
 	}
 	return req, nil
 }

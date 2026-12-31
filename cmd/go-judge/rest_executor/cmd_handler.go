@@ -67,6 +67,8 @@ func (c *cmdHandle) handleRun(ctx *gin.Context) {
 		statusCode := http.StatusInternalServerError
 		if errors.Is(rt.Error, worker.ErrFileNotFound) {
 			statusCode = http.StatusNotFound
+		} else if errors.Is(rt.Error, worker.ErrInvalidIdleLimit) {
+			statusCode = http.StatusBadRequest
 		}
 		ctx.AbortWithStatusJSON(statusCode, rt.Error.Error())
 		return

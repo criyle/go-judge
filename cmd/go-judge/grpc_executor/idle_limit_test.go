@@ -43,27 +43,6 @@ func TestIdleLimit(t *testing.T) {
 	}.Build()
 	check(convertPBRequest(rpc, nil))
 	check(model.ConvertRequest(convertPBStreamRequest(rpc), nil))
-
-	rpc.SetIdleLimit(math.MaxInt64 + 1)
-	if _, err := convertPBRequest(rpc, nil); err == nil {
-		t.Fatal("accepted overflowing idleLimit")
-	}
-	if _, err := model.ConvertRequest(convertPBStreamRequest(rpc), nil); err == nil {
-		t.Fatal("accepted overflowing stream idleLimit")
-	}
-	rpc.SetIdleLimit(1)
-	pipe.SetOut(pipe.GetIn())
-	if _, err := convertPBRequest(rpc, nil); err == nil {
-		t.Fatal("accepted a pipe with identical endpoints")
-	}
-	rpc.SetPipeMapping(nil)
-	if _, err := convertPBRequest(rpc, nil); err == nil {
-		t.Fatal("accepted idleLimit without pipes")
-	}
-	rpc.SetIdleLimit(0)
-	if _, err := convertPBRequest(rpc, nil); err != nil {
-		t.Fatal(err)
-	}
 }
 
 type idleExecStream struct {
@@ -98,6 +77,7 @@ func TestExecStreamRejectsIdleLimitBeforeIO(t *testing.T) {
 		In:  pb.Request_PipeMap_PipeIndex_builder{Fd: 2}.Build(),
 		Out: pb.Request_PipeMap_PipeIndex_builder{Index: 1}.Build(),
 	}.Build()
+	same := pb.Request_PipeMap_builder{In: pipe.GetIn(), Out: pipe.GetIn()}.Build()
 	for _, tc := range []struct {
 		name      string
 		limit     uint64
@@ -107,6 +87,7 @@ func TestExecStreamRejectsIdleLimitBeforeIO(t *testing.T) {
 	}{
 		{"overflow", math.MaxInt64 + 1, pipe, true, codes.InvalidArgument},
 		{"missing pipe", 1, nil, false, codes.InvalidArgument},
+		{"identical endpoints", 1, same, true, codes.InvalidArgument},
 		{"disabled", 1, pipe, false, codes.FailedPrecondition},
 		{"disabled with output", 1, pipe, true, codes.FailedPrecondition},
 	} {

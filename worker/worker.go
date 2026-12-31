@@ -125,6 +125,11 @@ func (w *worker) Start() {
 func (w *worker) Submit(ctx context.Context, req *Request) (<-chan Response, <-chan struct{}) {
 	ch := make(chan Response, 1)
 	started := make(chan struct{})
+	if err := req.checkIdleLimit(w); err != nil {
+		close(started)
+		ch <- Response{RequestID: req.RequestID, Error: err}
+		return ch, started
+	}
 	w.stateMu.RLock()
 	defer w.stateMu.RUnlock()
 
@@ -164,6 +169,28 @@ func (w *worker) Submit(ctx context.Context, req *Request) (<-chan Response, <-c
 // parallelism limit. This is intentional for interactive sessions: they must
 // remain available even while the batch queue is saturated.
 func (w *worker) Execute(ctx context.Context, req *Request) <-chan Response {
+	if err := req.checkIdleLimit(w); err != nil {
+		ch := make(chan Response, 1)
+		ch <- Response{RequestID: req.RequestID, Error: err}
+		return ch
+	}
+	return w.execute(ctx, req)
+}
+
+// PrepareStream validates req before stream I/O starts and defers execution
+// until the streams are ready. The caller must not modify req after this call.
+func PrepareStream(w Worker, req *Request) (func(context.Context) <-chan Response, error) {
+	if err := req.checkIdleLimit(w); err != nil {
+		return nil, err
+	}
+	execute := w.Execute
+	if native, ok := w.(*worker); ok {
+		execute = native.execute
+	}
+	return func(ctx context.Context) <-chan Response { return execute(ctx, req) }, nil
+}
+
+func (w *worker) execute(ctx context.Context, req *Request) <-chan Response {
 	ch := make(chan Response, 1)
 	w.wg.Go(func() {
 		ch <- w.workDoCmd(ctx, req, "")
@@ -218,7 +245,7 @@ func (w *worker) loop(cpuset string) {
 	}
 }
 
-// SupportsIdleLimit lets streaming callers check availability before starting IO.
+// SupportsIdleLimit reports whether this worker can sample CPU usage.
 func (w *worker) SupportsIdleLimit() bool {
 	return runtime.GOOS == "linux" && !w.disableIdleLimit
 }
@@ -228,11 +255,7 @@ func (w *worker) workDoCmd(ctx context.Context, req *Request, cpuset string) Res
 	defer w.running.Add(-1)
 
 	var rt Response
-	if req.IdleLimit > 0 && !w.SupportsIdleLimit() {
-		rt.Error = ErrIdleLimitUnavailable
-	} else if err := req.ValidateIdleLimit(); err != nil {
-		rt.Error = err
-	} else if len(req.Cmd) == 1 {
+	if len(req.Cmd) == 1 {
 		rt = w.workDoSingle(ctx, req.Cmd[0], cpuset)
 	} else {
 		rt = w.workDoGroup(ctx, req.Cmd, req.PipeMapping, cpuset, req.IdleLimit)

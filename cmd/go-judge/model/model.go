@@ -254,9 +254,6 @@ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 	for _, p := range r.PipeMapping {
 		req.PipeMapping = append(req.PipeMapping, convertPipe(p))
 	}
-	if err := req.ValidateIdleLimit(); err != nil {
-		return nil, err
-	}
 	return req, nil
 }
 

@@ -2,108 +2,88 @@ package worker
 
 import (
 	"context"
+	"github.com/criyle/go-judge/envexec"
 	"testing"
 	"time"
-
-	"github.com/criyle/go-judge/envexec"
 )
 
-func TestIdleLimitCommonInterval(t *testing.T) {
-	ctx, cancel := context.WithCancelCause(t.Context())
-	defer cancel(nil)
-	m := newIdleMonitor(2, 0, time.Second, cancel)
-	start := time.Now()
-	sample := func(i, ms, cpu int) {
-		m.members[i].observe(nil, envexec.Usage{TimeValid: true, Time: time.Duration(cpu) * time.Microsecond},
-			start.Add(time.Duration(ms)*time.Millisecond))
-	}
-
-	sample(0, 0, 0)
-	sample(1, 200, 0)
-	sample(0, 600, 5000)
-	sample(0, 1100, 11000) // two increments reach 1% of the 1100 ms observed
-	sample(1, 1200, 0)
-	sample(0, 2100, 11000)
-	if ctx.Err() != nil {
-		t.Fatal("idle before both processes completed a common interval")
-	}
-	sample(1, 2100, 0)
-	if !idleCancelled(ctx) {
-		t.Fatal("expected group idle cancellation")
-	}
+type idleSample struct {
+	member      int
+	atMS, cpuUS int // elapsed milliseconds, cumulative CPU microseconds
 }
 
-func TestIdleLimitStaggeredCPU(t *testing.T) {
-	// An early burst in one member must not leave their CPU windows out of
-	// phase. After the burst both use 9.5 ms per second, below the 10 ms
-	// budget even though the first member can be sampled for one extra tick.
-	for _, burst := range []int{0, 1} {
-		ctx, cancel := context.WithCancelCause(t.Context())
-		m := newIdleMonitor(2, 0, time.Second, cancel)
-		start := time.Now()
-		for tick := range 19 {
-			now := start.Add(time.Duration(tick) * 100 * time.Millisecond)
-			for i := range m.members {
-				cpu := time.Duration(tick) * 950 * time.Microsecond
-				if i == burst && tick >= 6 {
-					cpu += 10 * time.Millisecond
-				}
-				at := now.Add(time.Duration(i) * time.Millisecond)
-				m.members[i].observe(nil, envexec.Usage{TimeValid: true, Time: cpu}, at)
+func idleTicks(count, skewMS int, cpu func(member, tick int) int) []idleSample {
+	samples := make([]idleSample, 0, 2*count)
+	for tick := range count {
+		for member := range 2 {
+			samples = append(samples, idleSample{member, 100*tick + member*skewMS, cpu(member, tick)})
+		}
+	}
+	return samples
+}
+
+func TestIdleLimitSamples(t *testing.T) {
+	steady := func(perTick int) []idleSample {
+		return idleTicks(21, 0, func(member, tick int) int {
+			if member == 1 {
+				return 0
 			}
-			if tick < 16 && ctx.Err() != nil {
-				t.Fatal("idle before a full interval after CPU activity")
+			return perTick * tick
+		})
+	}
+	burst := func(which int) []idleSample {
+		return idleTicks(19, 1, func(member, tick int) int {
+			cpu := 950 * tick
+			if member == which && tick >= 6 {
+				cpu += 10000
 			}
-		}
-		if !idleCancelled(ctx) {
-			t.Fatalf("member %d's earlier CPU burst prevented idle detection", burst)
-		}
-		cancel(nil)
+			return cpu
+		})
 	}
-}
-
-func TestIdleLimitExtraTickSpike(t *testing.T) {
-	// Every ten ticks use at most 9.2 ms. The first waiter's extra tick
-	// can exceed 1% on its own without making the full interval active.
-	for _, extra := range []time.Duration{200 * time.Microsecond, 10 * time.Millisecond} {
-		ctx, cancel := context.WithCancelCause(t.Context())
-		m := newIdleMonitor(2, 0, time.Second, cancel)
-		start := time.Now()
-		for tick := range 14 {
-			now := start.Add(time.Duration(tick) * 100 * time.Millisecond)
-			cpu := time.Duration(tick)*900*time.Microsecond + time.Duration(tick/11)*extra
-			m.members[0].observe(nil, envexec.Usage{TimeValid: true, Time: cpu}, now)
-			m.members[1].observe(nil, envexec.Usage{TimeValid: true, Time: time.Duration(tick) * 200 * time.Microsecond}, now.Add(time.Millisecond))
-		}
-		if idle := idleCancelled(ctx); idle != (extra < time.Millisecond) {
-			t.Errorf("extra CPU %v: idle = %v", extra, idle)
-		}
-		cancel(nil)
+	spike := func(extra int) []idleSample {
+		return idleTicks(14, 1, func(member, tick int) int {
+			if member == 1 {
+				return 200 * tick
+			}
+			return 900*tick + tick/11*extra
+		})
 	}
-}
-
-func TestIdleLimitBackgroundCPU(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		perTick time.Duration
-		idle    bool
+		name     string
+		limit    time.Duration
+		samples  []idleSample
+		cancelAt int // one-based, zero if the group must remain active
 	}{
-		{"blocked runtime", 300 * time.Microsecond, true},
-		{"at threshold", time.Millisecond, false},
-		{"computing", 80 * time.Millisecond, false},
+		{"common interval", time.Second, []idleSample{
+			{0, 0, 0}, {1, 200, 0}, {0, 600, 5000}, {0, 1100, 11000}, {1, 1200, 0}, {0, 2100, 11000}, {1, 2100, 0},
+		}, 7},
+		{"fast waiter must wait for peer", time.Second, []idleSample{
+			{0, 0, 0}, {1, 10, 0}, {0, 1000, 0}, {1, 1010, 0}, {0, 1100, 0}, {0, 1200, 0}, {1, 1210, 20000}, {0, 2210, 0}, {1, 2210, 20000},
+		}, 9},
+		{"staggered first burst", time.Second, burst(0), 36},
+		{"staggered second burst", time.Second, burst(1), 36},
+		{"extra tick below budget", time.Second, spike(200), 24},
+		{"extra tick full budget", time.Second, spike(10000), 0},
+		{"blocked runtime", 2 * time.Second, steady(300), 42},
+		{"at threshold", 2 * time.Second, steady(1000), 0},
+		{"computing", 2 * time.Second, steady(80000), 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.cancelAt > len(tc.samples) {
+				t.Fatal("expected cancellation outside sample sequence")
+			}
 			ctx, cancel := context.WithCancelCause(t.Context())
 			defer cancel(nil)
-			m := newIdleMonitor(2, 0, 2*time.Second, cancel)
+			m := newIdleMonitor(2, 0, tc.limit, cancel)
 			start := time.Now()
-			for i := range 21 {
-				now := start.Add(time.Duration(i) * 100 * time.Millisecond)
-				m.members[0].observe(nil, envexec.Usage{TimeValid: true, Time: time.Duration(i) * tc.perTick}, now)
-				m.members[1].observe(nil, envexec.Usage{TimeValid: true}, now)
-			}
-			if got := idleCancelled(ctx); got != tc.idle {
-				t.Fatalf("idle = %t, want %t", got, tc.idle)
+			for i, s := range tc.samples {
+				m.members[s.member].observe(nil, envexec.Usage{TimeValid: true, Time: time.Duration(s.cpuUS) * time.Microsecond}, start.Add(time.Duration(s.atMS)*time.Millisecond))
+				if got := idleCancelled(ctx); got != (tc.cancelAt == i+1) {
+					t.Fatalf("sample %d %+v: cancelled=%v, want first cancellation at %d", i+1, s, got, tc.cancelAt)
+				}
+				if ctx.Err() != nil {
+					return
+				}
 			}
 		})
 	}

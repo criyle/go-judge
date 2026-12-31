@@ -53,6 +53,9 @@ type idleProcess struct {
 	lastCPU time.Duration
 	since   time.Time
 	sampled time.Time
+	cpuWait func() (time.Duration, error)
+	waitAt  time.Time
+	waited  time.Duration
 }
 
 func newIdleMonitor(n, pipes int, limit time.Duration, cancel context.CancelCauseFunc) *idleMonitor {
@@ -81,8 +84,36 @@ func (p *idleProcess) cpuActive(cpu time.Duration, now time.Time) bool {
 	return cpu-p.cpu >= max(budget, now.Sub(p.since)/100) || cpu-p.lastCPU >= budget
 }
 
+// Read the scheduler's stall counter outside the group lock, at the start
+// of a quiet interval and again when the interval could trigger cancellation.
+func (p *idleProcess) schedulerDelay(usage envexec.Usage, now time.Time) time.Duration {
+	if p.cpuWait == nil || !usage.TimeValid || (!p.since.IsZero() && p.cpuActive(usage.Time, now)) {
+		return 0
+	}
+	baseline := p.since.IsZero() || p.waitAt.Before(p.since)
+	if !baseline && now.Sub(p.since) < p.group.limit {
+		return 0
+	}
+	total, err := p.cpuWait()
+	if err != nil {
+		// CPU pressure is optional, including on cgroup v1.
+		p.cpuWait = nil
+		return 0
+	}
+	delay := total - p.waited
+	p.waited, p.waitAt = total, now
+	// After CPU activity the very next tick may already span the whole
+	// limit. In that case allow for stalls since the previous reading,
+	// capped at the length of this quiet interval.
+	if delay < 0 || p.since.IsZero() || (baseline && now.Sub(p.since) < p.group.limit) {
+		return 0
+	}
+	return min(delay, now.Sub(p.since))
+}
+
 func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now time.Time) {
 	m := p.group
+	delay := p.schedulerDelay(usage, now)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.stopped {
@@ -107,6 +138,8 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 	case p.cpuActive(usage.Time, now):
 		m.lastActivity = now
 		p.since, p.cpu = now, usage.Time
+	default:
+		p.since = p.since.Add(delay)
 	}
 	p.done, p.sampled, p.lastCPU = done, now, usage.Time
 	if now.Sub(p.since) < m.limit || now.Sub(m.lastActivity) < m.limit {

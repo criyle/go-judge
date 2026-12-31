@@ -97,6 +97,8 @@ When `/version` reports `idleLimit: true`, a Linux `/run` request with at least 
 
 Linux inotify observes traffic on the original direct or proxied pipes without holding either endpoint open. The group is idle when all commands are still running, no pipe makes progress for the idle limit, and each command uses less CPU time than 1% of its observed interval (minimum threshold of 1 ms). Commands killed by the resulting group cancellation report `Idleness Limit Exceeded`. The result does not assign blame to either endpoint.
 
+When cgroup v2 `cpu.pressure` is available, idle time excludes time spent waiting for CPU by runnable tasks. Without it, a CPU-starved program can appear idle. Background threads also count toward the CPU threshold and may keep a program active even when its main thread is blocked.
+
 Allow several CPU sampling intervals of headroom before the clock limit. Idle checks stop at the first process exit. Normal CPU and clock limits still apply.
 
 ### Return Status

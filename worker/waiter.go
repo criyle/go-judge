@@ -25,6 +25,9 @@ func (w *waiter) Wait(ctx context.Context, u envexec.Process) bool {
 	}
 
 	if w.idle != nil {
+		if proc, ok := u.(interface{ CPUWait() (time.Duration, error) }); ok {
+			w.idle.cpuWait = proc.CPUWait
+		}
 		defer w.idle.stop()
 	}
 	start := time.Now()

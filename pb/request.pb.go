@@ -1130,6 +1130,7 @@ type Request_PipeMap struct {
 	xxx_hidden_Name            string                     `protobuf:"bytes,4,opt,name=name"`
 	xxx_hidden_Max             uint64                     `protobuf:"varint,5,opt,name=max"`
 	xxx_hidden_DisableZeroCopy bool                       `protobuf:"varint,6,opt,name=disableZeroCopy"`
+	xxx_hidden_TransferLimit   uint64                     `protobuf:"varint,7,opt,name=transferLimit"`
 	unknownFields              protoimpl.UnknownFields
 	sizeCache                  protoimpl.SizeCache
 }
@@ -1201,6 +1202,13 @@ func (x *Request_PipeMap) GetDisableZeroCopy() bool {
 	return false
 }
 
+func (x *Request_PipeMap) GetTransferLimit() uint64 {
+	if x != nil {
+		return x.xxx_hidden_TransferLimit
+	}
+	return 0
+}
+
 func (x *Request_PipeMap) SetIn(v *Request_PipeMap_PipeIndex) {
 	x.xxx_hidden_In = v
 }
@@ -1223,6 +1231,10 @@ func (x *Request_PipeMap) SetMax(v uint64) {
 
 func (x *Request_PipeMap) SetDisableZeroCopy(v bool) {
 	x.xxx_hidden_DisableZeroCopy = v
+}
+
+func (x *Request_PipeMap) SetTransferLimit(v uint64) {
+	x.xxx_hidden_TransferLimit = v
 }
 
 func (x *Request_PipeMap) HasIn() bool {
@@ -1256,6 +1268,9 @@ type Request_PipeMap_builder struct {
 	Name            string
 	Max             uint64
 	DisableZeroCopy bool
+	// Hard limit in bytes, independent of the optional recording size (max).
+	// Zero disables the limit.
+	TransferLimit uint64
 }
 
 func (b0 Request_PipeMap_builder) Build() *Request_PipeMap {
@@ -1268,6 +1283,7 @@ func (b0 Request_PipeMap_builder) Build() *Request_PipeMap {
 	x.xxx_hidden_Name = b.Name
 	x.xxx_hidden_Max = b.Max
 	x.xxx_hidden_DisableZeroCopy = b.DisableZeroCopy
+	x.xxx_hidden_TransferLimit = b.TransferLimit
 	return m0
 }
 
@@ -1346,7 +1362,7 @@ var File_request_proto protoreflect.FileDescriptor
 
 const file_request_proto_rawDesc = "" +
 	"\n" +
-	"\rrequest.proto\x12\x02pb\x1a\x1bgoogle/protobuf/empty.proto\x1a!google/protobuf/go_features.proto\"\xe3\x0e\n" +
+	"\rrequest.proto\x12\x02pb\x1a\x1bgoogle/protobuf/empty.proto\x1a!google/protobuf/go_features.proto\"\x89\x0f\n" +
 	"\aRequest\x12\x1c\n" +
 	"\trequestID\x18\x01 \x01(\tR\trequestID\x12%\n" +
 	"\x03cmd\x18\x02 \x03(\v2\x13.pb.Request.CmdTypeR\x03cmd\x125\n" +
@@ -1407,14 +1423,15 @@ const file_request_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a@\n" +
 	"\x0eCmdCopyOutFile\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
-	"\boptional\x18\x02 \x01(\bR\boptional\x1a\x82\x02\n" +
+	"\boptional\x18\x02 \x01(\bR\boptional\x1a\xa8\x02\n" +
 	"\aPipeMap\x12-\n" +
 	"\x02in\x18\x01 \x01(\v2\x1d.pb.Request.PipeMap.PipeIndexR\x02in\x12/\n" +
 	"\x03out\x18\x02 \x01(\v2\x1d.pb.Request.PipeMap.PipeIndexR\x03out\x12\x14\n" +
 	"\x05proxy\x18\x03 \x01(\bR\x05proxy\x12\x12\n" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12\x10\n" +
 	"\x03max\x18\x05 \x01(\x04R\x03max\x12(\n" +
-	"\x0fdisableZeroCopy\x18\x06 \x01(\bR\x0fdisableZeroCopy\x1a1\n" +
+	"\x0fdisableZeroCopy\x18\x06 \x01(\bR\x0fdisableZeroCopy\x12$\n" +
+	"\rtransferLimit\x18\a \x01(\x04R\rtransferLimit\x1a1\n" +
 	"\tPipeIndex\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\x05R\x05index\x12\x0e\n" +
 	"\x02fd\x18\x02 \x01(\x05R\x02fdB)Z\x1dgithub.com/criyle/go-judge/pb\x92\x03\a\xd2>\x02\x10\x03\b\x02b\beditionsp\xe8\a"

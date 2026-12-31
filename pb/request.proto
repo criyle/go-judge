@@ -81,6 +81,9 @@ message Request {
     string name = 4;
     uint64 max = 5;
     bool disableZeroCopy = 6;
+    // Hard limit in bytes, independent of the optional recording size (max).
+    // Zero disables the limit.
+    uint64 transferLimit = 7;
   }
 
   string requestID = 1;

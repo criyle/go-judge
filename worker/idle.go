@@ -41,21 +41,23 @@ type idleMonitor struct {
 	pipes        *envexec.PipeActivity
 	lastActivity time.Time
 	members      []idleProcess
+	reports      int
 	limit        time.Duration
 	cancel       context.CancelCauseFunc
 	stopped      bool
 }
 
 type idleProcess struct {
-	group   *idleMonitor
-	done    <-chan struct{}
-	cpu     time.Duration
-	lastCPU time.Duration
-	since   time.Time
-	sampled time.Time
-	cpuWait func() (time.Duration, error)
-	waitAt  time.Time
-	waited  time.Duration
+	group    *idleMonitor
+	done     <-chan struct{}
+	cpu      time.Duration
+	lastCPU  time.Duration
+	since    time.Time
+	sampled  time.Time
+	reported bool
+	cpuWait  func() (time.Duration, error)
+	waitAt   time.Time
+	waited   time.Duration
 }
 
 func newIdleMonitor(n, pipes int, limit time.Duration, cancel context.CancelCauseFunc) *idleMonitor {
@@ -123,9 +125,6 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 		p.since = time.Time{}
 		return
 	}
-	if m.pipes != nil && m.pipes.Changed() && now.After(m.lastActivity) {
-		m.lastActivity = now
-	}
 	// CPU activity, like a transfer, starts a new window for the whole group.
 	// A peer whose counter has not moved already has a valid baseline.
 	switch {
@@ -142,6 +141,24 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 		p.since = p.since.Add(delay)
 	}
 	p.done, p.sampled, p.lastCPU = done, now, usage.Time
+
+	// Only the last waiter in a round checks the pipes and decides whether
+	// to cancel. A faster waiter can refresh its CPU sample but counts once.
+	if p.reported {
+		return
+	}
+	p.reported = true
+	m.reports++
+	if m.reports < len(m.members) {
+		return
+	}
+	m.reports = 0
+	for i := range m.members {
+		m.members[i].reported = false
+	}
+	if m.pipes != nil && m.pipes.Changed() && now.After(m.lastActivity) {
+		m.lastActivity = now
+	}
 	if now.Sub(p.since) < m.limit || now.Sub(m.lastActivity) < m.limit {
 		return
 	}

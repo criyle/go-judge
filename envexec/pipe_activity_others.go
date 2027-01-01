@@ -6,7 +6,7 @@ import "os"
 
 type PipeActivity struct{}
 
-func (*PipeActivity) open() error          { return os.ErrInvalid }
+func (*PipeActivity) open()                {}
 func (*PipeActivity) close()               {}
-func (*PipeActivity) watch(*os.File) error { return os.ErrInvalid }
-func (*PipeActivity) Changed() bool        { return false }
+func (*PipeActivity) watch(*os.File)       {}
+func (*PipeActivity) Sample() (bool, bool) { return false, false }

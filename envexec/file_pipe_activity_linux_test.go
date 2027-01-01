@@ -1,6 +1,7 @@
 package envexec
 
 import (
+	"context"
 	"io"
 	"os"
 	"testing"
@@ -9,24 +10,66 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestIdleWatchErrorDiscardsCapture(t *testing.T) {
+func TestIdleUnavailablePreservesRelay(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	tr := pipeTransfers{cancel: cancel}
 	dir := t.TempDir()
 	group := Group{
 		Cmd:      []*Cmd{{}, {}},
-		Pipes:    []Pipe{{In: PipeIndex{Index: 0}, Out: PipeIndex{Index: 1}, Proxy: true, Name: "trace", Limit: 10}},
-		Activity: &PipeActivity{fd: -1},
+		Pipes:    []Pipe{{In: PipeIndex{Index: 0}, Out: PipeIndex{Index: 1}, TransferLimit: 3, Name: "trace", Limit: 10}},
+		Activity: &PipeActivity{},
 	}
-	var capture *os.File
-	_, _, err := prepareFds(&group, func() (*os.File, error) {
-		var err error
-		capture, err = os.CreateTemp(dir, "trace")
-		return capture, err
-	}, new(pipeTransfers))
-	if err == nil || capture == nil {
-		t.Fatalf("expected failed watch after opening capture, got %v", err)
+	files, captures, err := prepareFds(&group, func() (*os.File, error) {
+		return os.CreateTemp(dir, "trace")
+	}, &tr)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(capture.Name()); !os.IsNotExist(err) {
-		t.Fatalf("capture left behind after failed watch: %v", err)
+	w, r := files[0][0], files[1][0]
+	defer closeFiles(w, r)
+	defer closePipes(captures[0])
+	if _, err := w.WriteString("abcd"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	tr.Wait()
+	if _, ok := context.Cause(ctx).(*pipeOverflow); !ok {
+		t.Fatal("missing transfer limit cancellation")
+	}
+	if got, err := io.ReadAll(r); err != nil || string(got) != "abc" {
+		t.Fatalf("relay returned %q, %v", got, err)
+	}
+	capture := captures[0][0]
+	<-capture.done
+	if got, err := os.ReadFile(capture.buffer.Name()); err != nil || string(got) != "abc" {
+		t.Fatalf("capture returned %q, %v", got, err)
+	}
+}
+
+func TestIdlePartialWatchInvalidatesGroup(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	var a PipeActivity
+	watchPipes(t, &a, r)
+	if pipeChanged(t, &a) {
+		t.Fatal("unexpected pipe activity")
+	}
+	w.Close()
+	a.watch(w)
+	if _, valid := a.Sample(); valid {
+		t.Fatal("failed watch left partial monitoring active")
+	}
+}
+
+func TestIdleWatchReadFailure(t *testing.T) {
+	a := PipeActivity{fd: -1, active: true}
+	if _, valid := a.Sample(); valid {
+		t.Fatal("read error treated as a valid observation")
 	}
 }
 
@@ -58,7 +101,7 @@ func TestMonitoredPipe(t *testing.T) {
 			}
 		}
 		data, err := io.ReadAll(r)
-		if err != nil || string(data) != "abc" || !a.Changed() || a.Changed() {
+		if err != nil || string(data) != "abc" || !pipeChanged(t, &a) || pipeChanged(t, &a) {
 			t.Fatalf("forwarding or accounting failed: %q, %v", data, err)
 		}
 	}
@@ -73,10 +116,10 @@ func TestIdleTracksBufferedRead(t *testing.T) {
 	defer w.Close()
 	var a PipeActivity
 	watchPipes(t, &a, w)
-	if _, err := w.Write([]byte("abc")); err != nil || !a.Changed() || a.Changed() {
+	if _, err := w.Write([]byte("abc")); err != nil || !pipeChanged(t, &a) || pipeChanged(t, &a) {
 		t.Fatal("expected write progress exactly once")
 	}
-	if _, err := r.Read(make([]byte, 1)); err != nil || !a.Changed() || a.Changed() {
+	if _, err := r.Read(make([]byte, 1)); err != nil || !pipeChanged(t, &a) || pipeChanged(t, &a) {
 		t.Fatal("expected partial read progress exactly once")
 	}
 }
@@ -99,7 +142,7 @@ func TestIdleTracksWritesWhileRelayBlocked(t *testing.T) {
 	var a PipeActivity
 	watchPipes(t, &a, writer, reader)
 	new(pipeTransfers).pipeProxy(0, Pipe{DisableZeroCopy: true}, src, dst, nil)
-	a.Changed() // establish the baseline with the downstream pipe full
+	pipeChanged(t, &a) // establish the baseline with the downstream pipe full
 
 	if _, err := writer.Write([]byte("a")); err != nil {
 		t.Fatal(err)
@@ -111,7 +154,7 @@ func TestIdleTracksWritesWhileRelayBlocked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if n == 0 && a.Changed() {
+		if n == 0 && pipeChanged(t, &a) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -124,7 +167,7 @@ func TestIdleTracksWritesWhileRelayBlocked(t *testing.T) {
 		if _, err := writer.Write([]byte("b")); err != nil {
 			t.Fatal(err)
 		}
-		if !a.Changed() || a.Changed() {
+		if !pipeChanged(t, &a) || pipeChanged(t, &a) {
 			t.Errorf("expected upstream write %d to register exactly once", i+1)
 		}
 	}
@@ -137,15 +180,20 @@ func TestIdleTracksWritesWhileRelayBlocked(t *testing.T) {
 
 func watchPipes(t *testing.T, a *PipeActivity, files ...*os.File) {
 	t.Helper()
-	if err := a.open(); err != nil {
-		t.Fatal(err)
-	}
+	a.open()
 	t.Cleanup(a.close)
 	for _, f := range files {
-		if err := a.watch(f); err != nil {
-			t.Fatal(err)
-		}
+		a.watch(f)
 	}
+}
+
+func pipeChanged(t *testing.T, a *PipeActivity) bool {
+	t.Helper()
+	changed, valid := a.Sample()
+	if !valid {
+		t.Fatal("missing pipe observation")
+	}
+	return changed
 }
 
 func TestIdleCancellationResults(t *testing.T) {

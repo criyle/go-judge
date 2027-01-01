@@ -123,6 +123,22 @@ func idleCancelled(ctx context.Context) bool {
 	return ok
 }
 
+func TestIdleLimitRequiresPipeObservation(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	m := newIdleMonitor(2, 1, time.Second, cancel)
+	start := time.Now()
+	// The group has a mapping but the backend could not open the monitor.
+	for tick := range 3 {
+		for i := range m.members {
+			m.members[i].observe(nil, envexec.Usage{TimeValid: true}, start.Add(time.Duration(tick)*time.Second))
+		}
+	}
+	if ctx.Err() != nil {
+		t.Fatal("unavailable pipe observation triggered cancellation")
+	}
+}
+
 func TestIdleLimitRequiresLiveSamples(t *testing.T) {
 	for _, tc := range []string{"missing", "invalid", "exited", "timeout", "cancelled"} {
 		t.Run(tc, func(t *testing.T) {
@@ -150,6 +166,14 @@ func TestIdleLimitRequiresLiveSamples(t *testing.T) {
 			m.members[1].observe(done, valid, start.Add(time.Second))
 			if idleCancelled(ctx) {
 				t.Fatal("unexpected idle cancellation")
+			}
+			if tc == "invalid" {
+				for i := range m.members {
+					m.members[i].observe(nil, valid, start.Add(2*time.Second))
+				}
+				if !idleCancelled(ctx) {
+					t.Fatal("expected cancellation after a fresh interval of valid samples")
+				}
 			}
 		})
 	}

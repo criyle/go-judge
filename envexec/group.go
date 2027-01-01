@@ -60,9 +60,7 @@ type Pipe struct {
 // Run starts the cmd and returns exec results
 func (r *Group) Run(ctx context.Context) ([]Result, error) {
 	if r.Activity != nil {
-		if err := r.Activity.open(); err != nil {
-			return nil, err
-		}
+		r.Activity.open()
 		defer r.Activity.close()
 	}
 	var transfers pipeTransfers

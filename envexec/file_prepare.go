@@ -334,8 +334,7 @@ func prepareFds(r *Group, newStoreFile NewStoreFile, transfers *pipeTransfers) (
 				closeFiles(fs...)
 			}
 			if r.Activity != nil {
-				// A failed watch can leave both command and relay captures.
-				// They are all in pipeToCollect, including limited relays.
+				// Discard both command and relay captures on setup failure.
 				transfers.collectors = nil
 				for _, collectors := range pipeToCollect {
 					for _, pc := range collectors {
@@ -383,13 +382,9 @@ func prepareFds(r *Group, newStoreFile NewStoreFile, transfers *pipeTransfers) (
 
 	if r.Activity != nil {
 		for _, p := range r.Pipes {
-			if err := r.Activity.watch(files[p.In.Index][p.In.Fd]); err != nil {
-				return nil, nil, err
-			}
+			r.Activity.watch(files[p.In.Index][p.In.Fd])
 			if p.Proxy || p.TransferLimit > 0 {
-				if err := r.Activity.watch(files[p.Out.Index][p.Out.Fd]); err != nil {
-					return nil, nil, err
-				}
+				r.Activity.watch(files[p.Out.Index][p.Out.Fd])
 			}
 		}
 	}

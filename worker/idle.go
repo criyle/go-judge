@@ -159,8 +159,15 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 	for i := range m.members {
 		m.members[i].reported = false
 	}
-	if m.pipes != nil && m.pipes.Changed() && now.After(m.lastActivity) {
-		m.lastActivity = now
+	if m.pipes != nil {
+		changed, valid := m.pipes.Sample()
+		if !valid {
+			m.stopped = true
+			return
+		}
+		if changed && now.After(m.lastActivity) {
+			m.lastActivity = now
+		}
 	}
 	if now.Sub(p.since) < m.limit || now.Sub(m.lastActivity) < m.limit {
 		return

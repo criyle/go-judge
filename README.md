@@ -105,7 +105,9 @@ Linux inotify observes traffic on the original direct or proxied pipes without h
 
 When cgroup v2 `cpu.pressure` is available, idle time excludes time spent waiting for CPU by runnable tasks. Without it, a CPU-starved program can appear idle. Background threads also count toward the CPU threshold and may keep a program active even when its main thread is blocked.
 
-Allow several CPU sampling intervals of headroom before the clock limit. Idle checks stop at the first process exit. Normal CPU and clock limits still apply.
+A positive `idleLimit` must be at least one CPU sampling interval (`-time-limit-checker-interval`, 100 ms by default or when set to zero). The first valid CPU sample for each command establishes its baseline. The limit measures the minimum continuous idle time **observed in common by all commands**. It does not start at process launch.
+
+For example, with both intervals set to 100 ms, two blocked commands sampled at 100 and 200 ms can trigger ILE at 200 ms. If the second command samples 1 ms later, the observed windows overlap for only 99 ms at 201 ms. The next complete round can trigger ILE at 301 ms. A shorter wall-clock limit may fire first. Idle checks stop when any command exits.
 
 ### Return Status
 

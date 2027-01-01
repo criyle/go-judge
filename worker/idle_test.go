@@ -54,6 +54,12 @@ func TestIdleLimitSamples(t *testing.T) {
 		samples  []idleSample
 		cancelAt int // one-based, zero if the group must remain active
 	}{
+		{"synchronized at 200ms", 100 * time.Millisecond, []idleSample{
+			{0, 100, 0}, {1, 100, 0}, {0, 200, 0}, {1, 200, 0},
+		}, 4},
+		{"staggered at 301ms", 100 * time.Millisecond, []idleSample{
+			{0, 100, 0}, {1, 101, 0}, {0, 200, 0}, {1, 201, 0}, {0, 300, 0}, {1, 301, 0},
+		}, 6},
 		{"common interval", time.Second, []idleSample{
 			{0, 0, 0}, {1, 200, 0}, {0, 600, 5000}, {0, 1100, 11000}, {1, 1200, 0}, {0, 2100, 11000}, {1, 2100, 0},
 		}, 7},

@@ -51,7 +51,7 @@ type Request struct {
 	Cmd         []Cmd
 	PipeMapping []PipeMap
 
-	// IdleLimit is the maximum period without pipe or CPU progress for the group.
+	// IdleLimit is the minimum continuous idle interval observed across all commands.
 	IdleLimit time.Duration
 }
 

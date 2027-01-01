@@ -20,6 +20,7 @@ import (
 
 	"github.com/criyle/go-judge/cmd/go-judge/config"
 	grpcexecutor "github.com/criyle/go-judge/cmd/go-judge/grpc_executor"
+	"github.com/criyle/go-judge/cmd/go-judge/model"
 	restexecutor "github.com/criyle/go-judge/cmd/go-judge/rest_executor"
 	"github.com/criyle/go-judge/cmd/go-judge/version"
 	wsexecutor "github.com/criyle/go-judge/cmd/go-judge/ws_executor"
@@ -241,13 +242,17 @@ func initMonitorHTTPServer(conf *config.Config) initFunc {
 	}
 }
 
+func requestConfig(conf *config.Config) model.RequestConfig {
+	return model.RequestConfig{SrcPrefix: conf.SrcPrefix}
+}
+
 func initGRPCServer(conf *config.Config, work worker.Worker, fs filestore.FileStore) initFunc {
 	return func() (start func(), cleanUp stopFunc) {
 		if !conf.EnableGRPC {
 			return nil, nil
 		}
 		// Init gRPC server
-		esServer := grpcexecutor.New(work, fs, conf.SrcPrefix, logger)
+		esServer := grpcexecutor.New(work, fs, requestConfig(conf), logger)
 		grpcServer := newGRPCServer(conf, esServer)
 
 		return func() {
@@ -308,9 +313,9 @@ func prefork(envPool worker.EnvironmentPool, prefork int) {
 
 func initHTTPMux(conf *config.Config, work worker.Worker, fs filestore.FileStore, builderParam map[string]any) http.Handler {
 	api := http.NewServeMux()
-	restexecutor.NewCmdHandle(work, conf.SrcPrefix, logger).Register(api)
+	restexecutor.NewCmdHandle(work, requestConfig(conf), logger).Register(api)
 	restexecutor.NewFileHandle(fs).Register(api)
-	wsexecutor.New(work, conf.SrcPrefix, logger).Register(api)
+	wsexecutor.New(work, requestConfig(conf), logger).Register(api)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /version", generateHandleVersion(conf, builderParam))

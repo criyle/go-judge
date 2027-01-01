@@ -246,15 +246,20 @@ func ValidateTransferLimit(p worker.PipeMap, i, commands int) error {
 	return nil
 }
 
-// ConvertRequest converts json request into worker request
-func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
+// RequestConfig holds the server settings used during request conversion.
+type RequestConfig struct {
+	SrcPrefix []string
+}
+
+// ConvertRequest converts and validates a JSON request.
+func ConvertRequest(r *Request, cfg RequestConfig) (*worker.Request, error) {
 	req := &worker.Request{
 		RequestID:   r.RequestID,
 		Cmd:         make([]worker.Cmd, 0, len(r.Cmd)),
 		PipeMapping: make([]worker.PipeMap, len(r.PipeMapping)),
 	}
 	for _, c := range r.Cmd {
-		wc, err := convertCmd(c, srcPrefix)
+		wc, err := convertCmd(c, cfg.SrcPrefix)
 		if err != nil {
 			return nil, err
 		}
@@ -262,7 +267,14 @@ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 	}
 	for i := range r.PipeMapping {
 		req.PipeMapping[i] = convertPipe(r.PipeMapping[i])
-		if err := ValidatePipeMapping(req.PipeMapping[i], i, len(req.Cmd)); err != nil {
+	}
+	return cfg.ValidateRequest(req)
+}
+
+// ValidateRequest finishes both JSON and protobuf conversion before submission.
+func (cfg RequestConfig) ValidateRequest(req *worker.Request) (*worker.Request, error) {
+	for i, p := range req.PipeMapping {
+		if err := ValidatePipeMapping(p, i, len(req.Cmd)); err != nil {
 			return nil, err
 		}
 	}

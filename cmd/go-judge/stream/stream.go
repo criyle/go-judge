@@ -69,7 +69,7 @@ var (
 )
 
 // Start runs one interactive command group. The transport must unblock Recv when Start returns.
-func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []string, logger *zap.Logger) error {
+func Start(baseCtx context.Context, s Stream, w worker.Worker, cfg model.RequestConfig, logger *zap.Logger) error {
 	req, err := s.Recv()
 	if err != nil {
 		return err
@@ -78,7 +78,7 @@ func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []strin
 		return errFirstMustBeExec
 	}
 	done := make(chan struct{})
-	rq, streamIn, streamOut, err := convertStreamRequest(req.Request, srcPrefix, done)
+	rq, streamIn, streamOut, err := convertStreamRequest(req.Request, cfg, done)
 	if err != nil {
 		return fmt.Errorf("convert exec request: %w", err)
 	}
@@ -201,7 +201,7 @@ func sendLoop(ctx context.Context, s Stream, outCh <-chan *OutputResponse, rtCh 
 	return result, nil
 }
 
-func convertStreamRequest(m *model.Request, srcPrefix []string, done <-chan struct{}) (req *worker.Request, streamIn []*fileStreamIn, streamOut []*fileStreamOut, err error) {
+func convertStreamRequest(m *model.Request, cfg model.RequestConfig, done <-chan struct{}) (req *worker.Request, streamIn []*fileStreamIn, streamOut []*fileStreamOut, err error) {
 	type cmdStream struct {
 		index int
 		fd    int
@@ -238,9 +238,9 @@ func convertStreamRequest(m *model.Request, srcPrefix []string, done <-chan stru
 			}
 		}
 	}
-	req, err = model.ConvertRequest(m, srcPrefix)
+	req, err = model.ConvertRequest(m, cfg)
 	if err != nil {
-		return req, streamIn, streamOut, err
+		return
 	}
 	for _, f := range streams {
 		req.Cmd[f.index].Files[f.fd] = f.f

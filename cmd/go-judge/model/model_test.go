@@ -270,7 +270,7 @@ func TestConvertRequest_RejectsEscapingCopyIn(t *testing.T) {
 			},
 		}},
 	}
-	_, err := ConvertRequest(req, []string{allowed})
+	_, err := ConvertRequest(req, RequestConfig{SrcPrefix: []string{allowed}})
 	if err == nil {
 		t.Fatal("expected escaping copy-in to be rejected")
 	}
@@ -326,7 +326,7 @@ func TestConvertRequest_Basic(t *testing.T) {
 			MemoryLimit: 1024,
 		}},
 	}
-	workerReq, err := ConvertRequest(req, []string{tmp})
+	workerReq, err := ConvertRequest(req, RequestConfig{SrcPrefix: []string{tmp}})
 	if err != nil {
 		t.Fatalf("ConvertRequest error: %v", err)
 	}
@@ -352,7 +352,7 @@ func TestConvertRequest_InvalidFile(t *testing.T) {
 			},
 		},
 	}
-	_, err := ConvertRequest(req, nil)
+	_, err := ConvertRequest(req, RequestConfig{})
 	if err == nil {
 		t.Error("expected error for invalid CmdFile")
 	}

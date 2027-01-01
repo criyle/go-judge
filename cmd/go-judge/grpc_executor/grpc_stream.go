@@ -166,7 +166,7 @@ func (e *execServer) ExecStream(es pb.Executor_ExecStreamServer) error {
 	w := &streamWrapper{
 		es: es,
 	}
-	if err := stream.Start(es.Context(), w, e.worker, e.srcPrefix, e.logger); err != nil {
+	if err := stream.Start(es.Context(), w, e.worker, e.reqConfig, e.logger); err != nil {
 		if cause := es.Context().Err(); cause != nil {
 			return status.FromContextError(cause).Err()
 		}

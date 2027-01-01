@@ -43,7 +43,7 @@ var (
 	fs   filestore.FileStore
 	work worker.Worker
 
-	srcPrefix []string
+	requestConfig model.RequestConfig
 )
 
 func newFileStore(dir string) (filestore.FileStore, error) {
@@ -87,7 +87,7 @@ func Init(i *C.char) C.int {
 		ip.CPUCfsPeriod = 100 * time.Millisecond
 	}
 
-	srcPrefix = strings.Split(ip.SrcPrefix, ",")
+	requestConfig = model.RequestConfig{SrcPrefix: strings.Split(ip.SrcPrefix, ",")}
 
 	var err error
 	fs, err = newFileStore(ip.Dir)
@@ -135,7 +135,7 @@ func Exec(e *C.char) *C.char {
 	if err := json.NewDecoder(bytes.NewBufferString(es)).Decode(&req); err != nil {
 		return nil
 	}
-	r, err := model.ConvertRequest(&req, srcPrefix)
+	r, err := model.ConvertRequest(&req, requestConfig)
 	if err != nil {
 		return nil
 	}

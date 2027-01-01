@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/criyle/go-judge/cmd/go-judge/model"
 	"github.com/criyle/go-judge/pb"
 	"github.com/criyle/go-judge/worker"
 	"go.uber.org/zap"
@@ -22,7 +23,7 @@ func (streamWorker) Execute(_ context.Context, r *worker.Request) <-chan worker.
 }
 
 func TestExecStreamFinishesWithOpenInput(t *testing.T) {
-	client := testExecutorClient(t, New(streamWorker{}, nil, nil, zap.NewNop()))
+	client := testExecutorClient(t, New(streamWorker{}, nil, model.RequestConfig{}, zap.NewNop()))
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	session, err := client.ExecStream(ctx)
@@ -48,7 +49,7 @@ func (streamWorker) Submit(ctx context.Context, _ *worker.Request) worker.Respon
 }
 
 func TestExecQueuedCancellation(t *testing.T) {
-	server := New(streamWorker{}, nil, nil, zap.NewNop())
+	server := New(streamWorker{}, nil, model.RequestConfig{}, zap.NewNop())
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := server.Exec(ctx, &pb.Request{}); status.Code(err) != codes.Canceled {

@@ -13,15 +13,15 @@ import (
 
 type cmdHandle struct {
 	worker    worker.Worker
-	srcPrefix []string
+	reqConfig model.RequestConfig
 	logger    *zap.Logger
 }
 
 // NewCmdHandle creates a new command handle
-func NewCmdHandle(worker worker.Worker, srcPrefix []string, logger *zap.Logger) Register {
+func NewCmdHandle(worker worker.Worker, cfg model.RequestConfig, logger *zap.Logger) Register {
 	return &cmdHandle{
 		worker:    worker,
-		srcPrefix: srcPrefix,
+		reqConfig: cfg,
 		logger:    logger,
 	}
 }
@@ -42,7 +42,7 @@ func (c *cmdHandle) handleRun(w http.ResponseWriter, request *http.Request) {
 		writeJSON(w, http.StatusBadRequest, "no cmd provided")
 		return
 	}
-	r, err := model.ConvertRequest(&req, c.srcPrefix)
+	r, err := model.ConvertRequest(&req, c.reqConfig)
 	if err != nil {
 		statusCode := http.StatusBadRequest
 		if errors.Is(err, worker.ErrFileNotFound) {

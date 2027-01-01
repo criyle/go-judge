@@ -24,10 +24,10 @@ type Register interface {
 }
 
 // New creates new websocket handle
-func New(worker worker.Worker, srcPrefix []string, logger *zap.Logger) Register {
+func New(worker worker.Worker, cfg model.RequestConfig, logger *zap.Logger) Register {
 	return &wsHandle{
 		worker:    worker,
-		srcPrefix: srcPrefix,
+		reqConfig: cfg,
 		logger:    logger,
 	}
 }
@@ -47,7 +47,7 @@ const (
 
 type wsHandle struct {
 	worker    worker.Worker
-	srcPrefix []string
+	reqConfig model.RequestConfig
 	logger    *zap.Logger
 }
 
@@ -128,7 +128,7 @@ func (h *wsHandle) runWS(base context.Context, conn *websocket.Conn) error {
 				pending.Cancel(req.CancelRequestID)
 				continue
 			}
-			r, err := model.ConvertRequest(&req.Request, h.srcPrefix)
+			r, err := model.ConvertRequest(&req.Request, h.reqConfig)
 			if err != nil {
 				return err
 			}
@@ -188,7 +188,7 @@ func (h *wsHandle) handleStream(w http.ResponseWriter, req *http.Request) {
 				}
 			}
 		}()
-		return stream.Start(ctx, &streamWrapper{conn: conn}, h.worker, h.srcPrefix, h.logger)
+		return stream.Start(ctx, &streamWrapper{conn: conn}, h.worker, h.reqConfig, h.logger)
 	})
 }
 

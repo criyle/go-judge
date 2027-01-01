@@ -135,7 +135,7 @@ func (w *worker) Submit(ctx context.Context, req *Request) Response {
 	if err := ctx.Err(); err != nil {
 		return Response{RequestID: req.RequestID, Error: err}
 	}
-	if err := req.checkIdleLimit(); err != nil {
+	if err := req.ValidateIdleLimit(); err != nil {
 		return Response{RequestID: req.RequestID, Error: err}
 	}
 	job := workRequest{
@@ -183,29 +183,11 @@ func (w *worker) enqueue(job workRequest) error {
 // parallelism limit. This is intentional for interactive sessions: they must
 // remain available even while the batch queue is saturated.
 func (w *worker) Execute(ctx context.Context, req *Request) <-chan Response {
-	if err := req.checkIdleLimit(); err != nil {
-		ch := make(chan Response, 1)
+	ch := make(chan Response, 1)
+	if err := req.ValidateIdleLimit(); err != nil {
 		ch <- Response{RequestID: req.RequestID, Error: err}
 		return ch
 	}
-	return w.execute(ctx, req)
-}
-
-// PrepareStream validates req before stream I/O starts and defers execution
-// until the streams are ready. The caller must not modify req after this call.
-func PrepareStream(w Worker, req *Request) (func(context.Context) <-chan Response, error) {
-	if err := req.checkIdleLimit(); err != nil {
-		return nil, err
-	}
-	execute := w.Execute
-	if native, ok := w.(*worker); ok {
-		execute = native.execute
-	}
-	return func(ctx context.Context) <-chan Response { return execute(ctx, req) }, nil
-}
-
-func (w *worker) execute(ctx context.Context, req *Request) <-chan Response {
-	ch := make(chan Response, 1)
 	w.stateMu.RLock()
 	defer w.stateMu.RUnlock()
 	select {

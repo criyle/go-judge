@@ -82,8 +82,7 @@ func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []strin
 	if err != nil {
 		return fmt.Errorf("convert exec request: %w", err)
 	}
-	execute, err := worker.PrepareStream(w, rq)
-	if err != nil {
+	if err := rq.ValidateIdleLimit(); err != nil {
 		for _, f := range streamIn {
 			f.Close()
 		}
@@ -132,7 +131,7 @@ func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []strin
 		<-inputDone
 	}()
 
-	rtCh := execute(execCtx)
+	rtCh := w.Execute(execCtx, rq)
 	result, err := sendLoop(ctx, s, outCh, rtCh, done)
 	if err != nil {
 		cancel(err)

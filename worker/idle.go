@@ -12,8 +12,8 @@ import (
 
 var ErrInvalidIdleLimit = errors.New("invalid idleLimit")
 
-// Check the request before enqueueing or starting stream I/O.
-func (req *Request) checkIdleLimit() error {
+// ValidateIdleLimit checks a request before queuing or starting stream I/O.
+func (req *Request) ValidateIdleLimit() error {
 	if req.IdleLimit == 0 {
 		return nil
 	}

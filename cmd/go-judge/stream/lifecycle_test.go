@@ -70,7 +70,7 @@ func TestStartFinishesWithoutClientHalfClose(t *testing.T) {
 				return ch
 			}}
 			done := make(chan error, 1)
-			go func() { done <- Start(ctx, s, w, nil, zap.NewNop()) }()
+			go func() { done <- Start(ctx, s, w, nil, 0, zap.NewNop()) }()
 			select {
 			case err := <-done:
 				if err != nil {
@@ -102,7 +102,7 @@ func TestCancelWhileInputBlocked(t *testing.T) {
 		go func() { <-exec.Done(); ch <- worker.Response{} }()
 		return ch
 	}}
-	if err := Start(ctx, s, w, nil, zap.NewNop()); err != nil || ctx.Err() != nil {
+	if err := Start(ctx, s, w, nil, 0, zap.NewNop()); err != nil || ctx.Err() != nil {
 		t.Fatalf("cancel did not interrupt the blocked input: %v %v", err, ctx.Err())
 	}
 }

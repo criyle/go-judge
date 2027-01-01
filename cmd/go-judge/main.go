@@ -247,7 +247,7 @@ func initGRPCServer(conf *config.Config, work worker.Worker, fs filestore.FileSt
 			return nil, nil
 		}
 		// Init gRPC server
-		esServer := grpcexecutor.New(work, fs, conf.SrcPrefix, logger)
+		esServer := grpcexecutor.New(work, fs, conf.SrcPrefix, conf.TimeLimitCheckerInterval, logger)
 		grpcServer := newGRPCServer(conf, esServer)
 
 		return func() {
@@ -310,7 +310,7 @@ func initHTTPMux(conf *config.Config, work worker.Worker, fs filestore.FileStore
 	api := http.NewServeMux()
 	restexecutor.NewCmdHandle(work, conf.SrcPrefix, logger).Register(api)
 	restexecutor.NewFileHandle(fs).Register(api)
-	wsexecutor.New(work, conf.SrcPrefix, logger).Register(api)
+	wsexecutor.New(work, conf.SrcPrefix, conf.TimeLimitCheckerInterval, logger).Register(api)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /version", generateHandleVersion(conf, builderParam))

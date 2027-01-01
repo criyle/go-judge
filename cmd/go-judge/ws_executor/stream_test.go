@@ -17,12 +17,13 @@ import (
 
 func TestStreamRejectsIdleLimit(t *testing.T) {
 	router := http.NewServeMux()
-	New(worker.New(worker.Config{}), nil, zap.NewNop()).Register(router)
+	New(worker.New(worker.Config{}), nil, 0, zap.NewNop()).Register(router)
 	server := httptest.NewServer(router)
 	defer server.Close()
 
 	for _, body := range []string{
 		`{"idleLimit":1000000000,"cmd":[{},{}]}`,
+		`{"idleLimit":99999999,"cmd":[{},{}],"pipeMapping":[{"in":{"fd":1},"out":{"index":1}}]}`,
 		`{"idleLimit":9223372036854775808,"cmd":[{},{"files":[null,{"streamOut":true}]}],"pipeMapping":[{"in":{"fd":1},"out":{"index":1}}]}`,
 	} {
 		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/stream", nil)

@@ -13,12 +13,16 @@ import (
 var ErrInvalidIdleLimit = errors.New("invalid idleLimit")
 
 // ValidateIdleLimit checks a request before queuing or starting stream I/O.
-func (req *Request) ValidateIdleLimit() error {
+func (req *Request) ValidateIdleLimit(interval time.Duration) error {
 	if req.IdleLimit == 0 {
 		return nil
 	}
 	if req.IdleLimit < 0 {
 		return fmt.Errorf("%w: exceeds maximum duration", ErrInvalidIdleLimit)
+	}
+	interval = effectiveTickInterval(interval)
+	if req.IdleLimit < interval {
+		return fmt.Errorf("%w: must be zero or at least %s", ErrInvalidIdleLimit, interval)
 	}
 	if len(req.Cmd) < 2 || len(req.PipeMapping) == 0 {
 		return fmt.Errorf("%w: requires at least two commands and a pipe mapping", ErrInvalidIdleLimit)

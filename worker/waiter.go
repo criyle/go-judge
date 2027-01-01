@@ -10,6 +10,14 @@ import (
 // default tick interval 100 ms
 const defaultTickInterval = 100 * time.Millisecond
 
+// effectiveTickInterval resolves the zero value used by embedded workers and servers.
+func effectiveTickInterval(interval time.Duration) time.Duration {
+	if interval == 0 {
+		return defaultTickInterval
+	}
+	return interval
+}
+
 type waiter struct {
 	tickInterval   time.Duration
 	timeLimit      time.Duration
@@ -32,12 +40,7 @@ func (w *waiter) Wait(ctx context.Context, u envexec.Process) bool {
 	}
 	start := time.Now()
 
-	tickInterval := w.tickInterval
-	if tickInterval == 0 {
-		tickInterval = defaultTickInterval
-	}
-
-	ticker := time.NewTicker(tickInterval)
+	ticker := time.NewTicker(w.tickInterval)
 	defer ticker.Stop()
 
 	for {

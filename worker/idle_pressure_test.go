@@ -67,7 +67,7 @@ func TestIdleLimitExcludesSchedulerDelay(t *testing.T) {
 		m := newIdleMonitor(2, 0, time.Second, cancel)
 		p := waitingForCPU{done: make(chan struct{}), start: time.Now()}
 		defer close(p.done)
-		w := waiter{timeLimit: 4 * time.Second, idle: &m.members[0]}
+		w := waiter{tickInterval: defaultTickInterval, timeLimit: 4 * time.Second, idle: &m.members[0]}
 		go w.Wait(ctx, p)
 		for tick := 1; tick <= 33; tick++ {
 			time.Sleep(100 * time.Millisecond)

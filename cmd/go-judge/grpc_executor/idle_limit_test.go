@@ -69,10 +69,11 @@ func (s *idleExecStream) Send(*pb.StreamResponse) error {
 }
 
 func TestExecStreamRejectsIdleLimitBeforeIO(t *testing.T) {
-	w := worker.New(worker.Config{Parallelism: 1, EnvironmentPool: pool.NewPool(nil)})
+	const interval = 250 * time.Millisecond
+	w := worker.New(worker.Config{TimeLimitTickInterval: interval, Parallelism: 1, EnvironmentPool: pool.NewPool(nil)})
 	w.Start()
 	defer w.Shutdown()
-	server := New(w, nil, nil, zap.NewNop())
+	server := New(w, nil, nil, interval, zap.NewNop())
 	pipe := pb.Request_PipeMap_builder{
 		In:  pb.Request_PipeMap_PipeIndex_builder{Fd: 2}.Build(),
 		Out: pb.Request_PipeMap_PipeIndex_builder{Index: 1}.Build(),
@@ -85,6 +86,7 @@ func TestExecStreamRejectsIdleLimitBeforeIO(t *testing.T) {
 		streamOut bool
 		want      codes.Code
 	}{
+		{"below custom interval", uint64(interval - 1), pipe, true, codes.InvalidArgument},
 		{"overflow", math.MaxInt64 + 1, pipe, true, codes.InvalidArgument},
 		{"missing pipe", uint64(time.Second), nil, false, codes.InvalidArgument},
 		{"identical endpoints", uint64(time.Second), same, true, codes.InvalidArgument},

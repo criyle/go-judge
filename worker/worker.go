@@ -100,7 +100,7 @@ func New(conf Config) Worker {
 		envPool:               conf.EnvironmentPool,
 		parallelism:           conf.Parallelism,
 		workDir:               conf.WorkDir,
-		timeLimitTickInterval: conf.TimeLimitTickInterval,
+		timeLimitTickInterval: effectiveTickInterval(conf.TimeLimitTickInterval),
 		extraMemoryLimit:      conf.ExtraMemoryLimit,
 		outputLimit:           conf.OutputLimit,
 		copyOutLimit:          conf.CopyOutLimit,
@@ -135,7 +135,7 @@ func (w *worker) Submit(ctx context.Context, req *Request) Response {
 	if err := ctx.Err(); err != nil {
 		return Response{RequestID: req.RequestID, Error: err}
 	}
-	if err := req.ValidateIdleLimit(); err != nil {
+	if err := req.ValidateIdleLimit(w.timeLimitTickInterval); err != nil {
 		return Response{RequestID: req.RequestID, Error: err}
 	}
 	job := workRequest{
@@ -184,7 +184,7 @@ func (w *worker) enqueue(job workRequest) error {
 // remain available even while the batch queue is saturated.
 func (w *worker) Execute(ctx context.Context, req *Request) <-chan Response {
 	ch := make(chan Response, 1)
-	if err := req.ValidateIdleLimit(); err != nil {
+	if err := req.ValidateIdleLimit(w.timeLimitTickInterval); err != nil {
 		ch <- Response{RequestID: req.RequestID, Error: err}
 		return ch
 	}

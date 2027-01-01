@@ -24,11 +24,12 @@ type Register interface {
 }
 
 // New creates new websocket handle
-func New(worker worker.Worker, srcPrefix []string, logger *zap.Logger) Register {
+func New(worker worker.Worker, srcPrefix []string, tickInterval time.Duration, logger *zap.Logger) Register {
 	return &wsHandle{
-		worker:    worker,
-		srcPrefix: srcPrefix,
-		logger:    logger,
+		worker:       worker,
+		tickInterval: tickInterval,
+		srcPrefix:    srcPrefix,
+		logger:       logger,
 	}
 }
 
@@ -46,9 +47,10 @@ const (
 )
 
 type wsHandle struct {
-	worker    worker.Worker
-	srcPrefix []string
-	logger    *zap.Logger
+	worker       worker.Worker
+	tickInterval time.Duration
+	srcPrefix    []string
+	logger       *zap.Logger
 }
 
 type wsRequest struct {
@@ -195,7 +197,7 @@ func (h *wsHandle) handleStream(w http.ResponseWriter, req *http.Request) {
 			}
 		}()
 		s := &streamWrapper{conn: conn}
-		err := stream.Start(ctx, s, h.worker, h.srcPrefix, h.logger)
+		err := stream.Start(ctx, s, h.worker, h.srcPrefix, h.tickInterval, h.logger)
 		if errors.Is(err, worker.ErrInvalidIdleLimit) || errors.Is(err, model.ErrInvalidPipeMapping) {
 			return s.Send(stream.Response{Response: &model.Response{ErrorMsg: err.Error()}})
 		}

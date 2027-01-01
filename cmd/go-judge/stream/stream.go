@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/criyle/go-judge/cmd/go-judge/model"
 	"github.com/criyle/go-judge/envexec"
@@ -68,8 +69,9 @@ var (
 	errFirstMustBeExec = errors.New("the first stream request must be exec request")
 )
 
-// Start runs one interactive command group. The transport must unblock Recv when Start returns.
-func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []string, logger *zap.Logger) error {
+// Start runs one interactive command group with the worker's configured tick interval.
+// The transport must unblock Recv when Start returns.
+func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []string, tickInterval time.Duration, logger *zap.Logger) error {
 	req, err := s.Recv()
 	if err != nil {
 		return err
@@ -78,18 +80,9 @@ func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []strin
 		return errFirstMustBeExec
 	}
 	done := make(chan struct{})
-	rq, streamIn, streamOut, err := convertStreamRequest(req.Request, srcPrefix, done)
+	rq, streamIn, streamOut, err := convertStreamRequest(req.Request, srcPrefix, tickInterval, done)
 	if err != nil {
 		return fmt.Errorf("convert exec request: %w", err)
-	}
-	if err := rq.ValidateIdleLimit(); err != nil {
-		for _, f := range streamIn {
-			f.Close()
-		}
-		for _, f := range streamOut {
-			f.Close()
-		}
-		return err
 	}
 	if ce := logger.Check(zap.DebugLevel, "request"); ce != nil {
 		ce.Write(zap.String("body", fmt.Sprintf("%+v", rq)))
@@ -210,7 +203,7 @@ func sendLoop(ctx context.Context, s Stream, outCh <-chan *OutputResponse, rtCh 
 	return result, nil
 }
 
-func convertStreamRequest(m *model.Request, srcPrefix []string, done <-chan struct{}) (req *worker.Request, streamIn []*fileStreamIn, streamOut []*fileStreamOut, err error) {
+func convertStreamRequest(m *model.Request, srcPrefix []string, tickInterval time.Duration, done <-chan struct{}) (req *worker.Request, streamIn []*fileStreamIn, streamOut []*fileStreamOut, err error) {
 	type cmdStream struct {
 		index int
 		fd    int
@@ -249,7 +242,10 @@ func convertStreamRequest(m *model.Request, srcPrefix []string, done <-chan stru
 	}
 	req, err = model.ConvertRequest(m, srcPrefix)
 	if err != nil {
-		return req, streamIn, streamOut, err
+		return
+	}
+	if err = req.ValidateIdleLimit(tickInterval); err != nil {
+		return
 	}
 	for _, f := range streams {
 		req.Cmd[f.index].Files[f.fd] = f.f

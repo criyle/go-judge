@@ -175,6 +175,10 @@ func TestPipeTransferRejectsSameDescriptor(t *testing.T) {
 	if _, err := countFd(&g); err != nil {
 		t.Fatalf("unlimited pipe validation changed: %v", err)
 	}
+	g.Cmd = append(g.Cmd, &Cmd{})
+	if _, err := countFd(&g); err == nil {
+		t.Fatal("a group must not map both pipe ends to one descriptor")
+	}
 }
 
 type pipeWaitProcess struct {

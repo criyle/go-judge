@@ -384,7 +384,7 @@ func countFd(r *Group) ([]int, error) {
 		fdCount[i] = len(c.Files)
 	}
 	for _, pi := range r.Pipes {
-		if pi.TransferLimit > 0 && pi.In == pi.Out {
+		if (len(r.Cmd) > 1 || pi.TransferLimit > 0) && pi.In == pi.Out {
 			return nil, fmt.Errorf("pipe: identical input and output descriptor %v", pi.In)
 		}
 		for _, p := range []PipeIndex{pi.In, pi.Out} {

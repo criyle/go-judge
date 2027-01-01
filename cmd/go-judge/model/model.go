@@ -73,7 +73,7 @@ type PipeMap struct {
 	In              PipeIndex `json:"in"`
 	Out             PipeIndex `json:"out"`
 	Name            string    `json:"name"`
-	Max             uint64     `json:"max"`
+	Max             uint64    `json:"max"`
 	Proxy           bool      `json:"proxy"`
 	DisableZeroCopy bool      `json:"disableZeroCopy"`
 	TransferLimit   uint64    `json:"transferLimit,omitempty"`
@@ -218,6 +218,18 @@ func ConvertResponse(r worker.Response, mmap bool) (Response, error) {
 // stream conversion failures, which retain their existing transport status.
 var ErrInvalidPipeMapping = errors.New("invalid pipe mapping")
 
+// ValidatePipeMapping checks group endpoints and any per-pipe transfer limit.
+func ValidatePipeMapping(p worker.PipeMap, i, commands int) error {
+	if p.TransferLimit > 0 {
+		return ValidateTransferLimit(p, i, commands)
+	}
+	// A single command ignores mappings unless a transfer limit is requested.
+	if commands > 1 && p.In == p.Out {
+		return fmt.Errorf("%w: pipeMapping[%d] requires distinct endpoints", ErrInvalidPipeMapping, i)
+	}
+	return nil
+}
+
 // ValidateTransferLimit checks positive limits at the request boundary.
 func ValidateTransferLimit(p worker.PipeMap, i, commands int) error {
 	if p.TransferLimit == 0 {
@@ -250,7 +262,7 @@ func ConvertRequest(r *Request, srcPrefix []string) (*worker.Request, error) {
 	}
 	for i := range r.PipeMapping {
 		req.PipeMapping[i] = convertPipe(r.PipeMapping[i])
-		if err := ValidateTransferLimit(req.PipeMapping[i], i, len(req.Cmd)); err != nil {
+		if err := ValidatePipeMapping(req.PipeMapping[i], i, len(req.Cmd)); err != nil {
 			return nil, err
 		}
 	}

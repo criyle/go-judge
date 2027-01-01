@@ -86,6 +86,8 @@ func TestInvalidTransferLimit(t *testing.T) {
 	req.SetCmd([]*pb.Request_CmdType{{}, {}})
 	pipe.SetOut(pipe.GetIn())
 	check()
+	pipe.SetTransferLimit(0)
+	check()
 }
 
 func TestStreamErrorWithoutTransferLimit(t *testing.T) {

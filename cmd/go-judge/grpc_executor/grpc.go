@@ -224,7 +224,7 @@ func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, e
 	}
 	for i, p := range r.GetPipeMapping() {
 		req.PipeMapping[i] = convertPBPipeMap(p)
-		if err := model.ValidateTransferLimit(req.PipeMapping[i], i, len(req.Cmd)); err != nil {
+		if err := model.ValidatePipeMapping(req.PipeMapping[i], i, len(req.Cmd)); err != nil {
 			return nil, err
 		}
 	}

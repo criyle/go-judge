@@ -23,11 +23,6 @@ func (req *Request) checkIdleLimit() error {
 	if len(req.Cmd) < 2 || len(req.PipeMapping) == 0 {
 		return fmt.Errorf("%w: requires at least two commands and a pipe mapping", ErrInvalidIdleLimit)
 	}
-	for i, p := range req.PipeMapping {
-		if p.In == p.Out {
-			return fmt.Errorf("%w: requires distinct endpoints for pipeMapping[%d]", ErrInvalidIdleLimit, i)
-		}
-	}
 	return nil
 }
 

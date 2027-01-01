@@ -82,6 +82,17 @@ func TestWebSocketCancellation(t *testing.T) {
 					t.Fatal(err)
 				}
 				waitID(t, w.started, "one")
+				if path == "/ws" && !disconnect {
+					// An invalid second request must not cancel the first one.
+					bad := model.Request{RequestID: "two", Cmd: []model.Cmd{{}, {}}, PipeMapping: []model.PipeMap{{}}}
+					if err := c.WriteJSON(bad); err != nil {
+						t.Fatal(err)
+					}
+					var reply model.Response
+					if err := c.ReadJSON(&reply); err != nil || reply.RequestID != "two" || !strings.Contains(reply.ErrorMsg, "invalid pipe mapping") {
+						t.Fatalf("invalid mapping reply: %+v %v", reply, err)
+					}
+				}
 				if disconnect {
 					c.Close()
 				} else {

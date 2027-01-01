@@ -129,6 +129,12 @@ func (h *wsHandle) runWS(base context.Context, conn *websocket.Conn) error {
 				continue
 			}
 			r, err := model.ConvertRequest(&req.Request, h.srcPrefix)
+			if errors.Is(err, model.ErrInvalidPipeMapping) {
+				if err := writeResult(conn, worker.Response{RequestID: req.RequestID, Error: err}); err != nil {
+					return err
+				}
+				continue
+			}
 			if err != nil {
 				return err
 			}
@@ -190,7 +196,7 @@ func (h *wsHandle) handleStream(w http.ResponseWriter, req *http.Request) {
 		}()
 		s := &streamWrapper{conn: conn}
 		err := stream.Start(ctx, s, h.worker, h.srcPrefix, h.logger)
-		if errors.Is(err, worker.ErrInvalidIdleLimit) {
+		if errors.Is(err, worker.ErrInvalidIdleLimit) || errors.Is(err, model.ErrInvalidPipeMapping) {
 			return s.Send(stream.Response{Response: &model.Response{ErrorMsg: err.Error()}})
 		}
 		return err

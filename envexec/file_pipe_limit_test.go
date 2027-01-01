@@ -104,17 +104,20 @@ func TestPipeTransferLimit(t *testing.T) {
 func TestPipeTransferSetupFailure(t *testing.T) {
 	p := Pipe{Out: PipeIndex{Index: 1}, TransferLimit: 4, Name: "capture"}
 	q := Pipe{In: PipeIndex{Fd: 1}, Out: PipeIndex{Index: 1, Fd: 1}, Proxy: true, Name: "proxy"}
-	dir := t.TempDir()
-	g := Group{
-		Cmd:          []*Cmd{{Files: []File{nil, nil, NewFileCollector("out", 8, true)}}, {}},
-		Pipes:        []Pipe{p, q, p}, // The third pipe reuses both descriptors.
-		NewStoreFile: func() (*os.File, error) { return os.CreateTemp(dir, "out") },
-	}
-	if _, err := g.Run(t.Context()); err == nil {
-		t.Fatal("expected duplicate pipe error")
-	}
-	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
-		t.Fatalf("leaked capture after setup error: %v, %v", files, err)
+	for _, activity := range []*PipeActivity{nil, {}} {
+		dir := t.TempDir()
+		g := Group{
+			Cmd:          []*Cmd{{Files: []File{nil, nil, NewFileCollector("out", 8, true)}}, {}},
+			Pipes:        []Pipe{p, q, p}, // The third pipe reuses both descriptors.
+			NewStoreFile: func() (*os.File, error) { return os.CreateTemp(dir, "out") },
+			Activity:     activity,
+		}
+		if _, err := g.Run(t.Context()); err == nil {
+			t.Fatal("expected duplicate pipe error")
+		}
+		if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+			t.Fatalf("leaked capture after setup error: %v, %v", files, err)
+		}
 	}
 }
 

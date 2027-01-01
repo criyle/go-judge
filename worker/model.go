@@ -50,6 +50,11 @@ type Request struct {
 	RequestID   string
 	Cmd         []Cmd
 	PipeMapping []PipeMap
+
+	// IdleLimit is the minimum continuous idle interval observed across all commands.
+	// Direct callers should set it only for piped groups and use at least one
+	// sampling interval. Zero disables idle detection.
+	IdleLimit time.Duration
 }
 
 // Result defines single command response

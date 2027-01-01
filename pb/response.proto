@@ -46,6 +46,7 @@ message Response {
       InvalidInteraction = 12; // Not used
       InternalError = 13;
       GroupCancelled = 14;
+      IdlenessLimitExceeded = 15;
     }
 
     StatusType status = 1;

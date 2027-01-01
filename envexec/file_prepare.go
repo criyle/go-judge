@@ -375,6 +375,15 @@ func prepareFds(r *Group, newStoreFile NewStoreFile, transfers *pipeTransfers) (
 		}
 	}
 
+	if r.Activity != nil {
+		for _, p := range r.Pipes {
+			r.Activity.watch(files[p.In.Index][p.In.Fd])
+			if p.Proxy || p.TransferLimit > 0 {
+				r.Activity.watch(files[p.Out.Index][p.Out.Fd])
+			}
+		}
+	}
+
 	// null check
 	for i, fds := range files {
 		for j, f := range fds {

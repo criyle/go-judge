@@ -27,6 +27,7 @@ type Request struct {
 	xxx_hidden_RequestID   string                 `protobuf:"bytes,1,opt,name=requestID"`
 	xxx_hidden_Cmd         *[]*Request_CmdType    `protobuf:"bytes,2,rep,name=cmd"`
 	xxx_hidden_PipeMapping *[]*Request_PipeMap    `protobuf:"bytes,3,rep,name=pipeMapping"`
+	xxx_hidden_IdleLimit   uint64                 `protobuf:"varint,4,opt,name=idleLimit"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -81,6 +82,13 @@ func (x *Request) GetPipeMapping() []*Request_PipeMap {
 	return nil
 }
 
+func (x *Request) GetIdleLimit() uint64 {
+	if x != nil {
+		return x.xxx_hidden_IdleLimit
+	}
+	return 0
+}
+
 func (x *Request) SetRequestID(v string) {
 	x.xxx_hidden_RequestID = v
 }
@@ -93,12 +101,18 @@ func (x *Request) SetPipeMapping(v []*Request_PipeMap) {
 	x.xxx_hidden_PipeMapping = &v
 }
 
+func (x *Request) SetIdleLimit(v uint64) {
+	x.xxx_hidden_IdleLimit = v
+}
+
 type Request_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	RequestID   string
 	Cmd         []*Request_CmdType
 	PipeMapping []*Request_PipeMap
+	// Continuous idle time of the interaction group in ns. Zero disables it.
+	IdleLimit uint64
 }
 
 func (b0 Request_builder) Build() *Request {
@@ -108,6 +122,7 @@ func (b0 Request_builder) Build() *Request {
 	x.xxx_hidden_RequestID = b.RequestID
 	x.xxx_hidden_Cmd = &b.Cmd
 	x.xxx_hidden_PipeMapping = &b.PipeMapping
+	x.xxx_hidden_IdleLimit = b.IdleLimit
 	return m0
 }
 
@@ -1362,11 +1377,12 @@ var File_request_proto protoreflect.FileDescriptor
 
 const file_request_proto_rawDesc = "" +
 	"\n" +
-	"\rrequest.proto\x12\x02pb\x1a\x1bgoogle/protobuf/empty.proto\x1a!google/protobuf/go_features.proto\"\x89\x0f\n" +
+	"\rrequest.proto\x12\x02pb\x1a\x1bgoogle/protobuf/empty.proto\x1a!google/protobuf/go_features.proto\"\xa7\x0f\n" +
 	"\aRequest\x12\x1c\n" +
 	"\trequestID\x18\x01 \x01(\tR\trequestID\x12%\n" +
 	"\x03cmd\x18\x02 \x03(\v2\x13.pb.Request.CmdTypeR\x03cmd\x125\n" +
-	"\vpipeMapping\x18\x03 \x03(\v2\x13.pb.Request.PipeMapR\vpipeMapping\x1a\x1d\n" +
+	"\vpipeMapping\x18\x03 \x03(\v2\x13.pb.Request.PipeMapR\vpipeMapping\x12\x1c\n" +
+	"\tidleLimit\x18\x04 \x01(\x04R\tidleLimit\x1a\x1d\n" +
 	"\tLocalFile\x12\x10\n" +
 	"\x03src\x18\x01 \x01(\tR\x03src\x1a&\n" +
 	"\n" +

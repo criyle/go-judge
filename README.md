@@ -102,6 +102,7 @@ Download `go-judge-shell` from [Release](https://github.com/criyle/go-judge/rele
 - Time Limit Exceeded: (`exitStatus` usually have value `9` as killed by `SIGKILL` after timeout)
   - Program uses more CPU time than cpuLimit
   - Or, program uses more clock time than clockLimit
+- Idleness Limit Exceeded (ILE): The command was terminated because the entire group remained idle for the configured [`idleLimit`](https://docs.goj.ac/api#idle-limit).
 - Output Limit Exceeded:
   - Program output more than pipeCollector limits
   - Or, program output more than output-limit

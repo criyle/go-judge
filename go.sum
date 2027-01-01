@@ -8,8 +8,6 @@ github.com/coreos/go-systemd/v22 v22.8.0 h1:EuPbtHLmGxPxfWLDAk6XTeqaOvXaHgGCGEL1
 github.com/coreos/go-systemd/v22 v22.8.0/go.mod h1:tqA498xu2/LHDsQ08pn/Q8fKV27O/eO4dnARBmEXF44=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
 github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
-github.com/criyle/go-judge/pb v1.5.0 h1:FlXyFnZB0D3aZ3BOD5pVyDq7LdL3Q0Y1rApnlZl0iU4=
-github.com/criyle/go-judge/pb v1.5.0/go.mod h1:rX40FetbTTDzJEpx0PHECSB9o6QAnbPrLOvJwbRjHqc=
 github.com/criyle/go-sandbox v0.15.1 h1:MxbnZM4todBqy4HCBmAHKXMOz347zGPEno49BKkcVfs=
 github.com/criyle/go-sandbox v0.15.1/go.mod h1:l0J5UaIYfBBEQ8ZB4ugR8nmkDYUO4XGVXL8rU7gj/NM=
 github.com/criyle/go-seccomp v0.1.1 h1:/6nTgSo+qLmx0aJFne/dmpcAa0fvavAvN4tZmK2TVHA=

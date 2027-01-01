@@ -43,6 +43,7 @@ func TestHandleRunPipeLimits(t *testing.T) {
 		{`{"cmd":[{},{}],"pipeMapping":[{"out":{"index":1},"max":18446744073709551615}]}`, http.StatusOK},
 		{`{"cmd":[{}],"pipeMapping":[{"transferLimit":0}]}`, http.StatusOK},
 		{`{"cmd":[{},{}],"pipeMapping":[{"in":{"fd":3},"out":{"fd":3}}]}`, http.StatusBadRequest},
+		{`{"cmd":[{},{}],"pipeMapping":[{"in":{"fd":3},"out":{"fd":3}}],"idleLimit":100000000}`, http.StatusBadRequest},
 		{`{"cmd":[{},{}],"pipeMapping":[{"in":{"fd":3},"out":{"fd":4}}]}`, http.StatusOK},
 		{`{"cmd":[{},{}],"pipeMapping":[{"in":{"fd":3},"out":{"index":1,"fd":3}}]}`, http.StatusOK},
 		{`{"cmd":[{},{}],"pipeMapping":[{"in":{"fd":-1},"transferLimit":1}]}`, http.StatusBadRequest},

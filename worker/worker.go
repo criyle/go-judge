@@ -100,7 +100,7 @@ func New(conf Config) Worker {
 		envPool:               conf.EnvironmentPool,
 		parallelism:           conf.Parallelism,
 		workDir:               conf.WorkDir,
-		timeLimitTickInterval: conf.TimeLimitTickInterval,
+		timeLimitTickInterval: EffectiveTickInterval(conf.TimeLimitTickInterval),
 		extraMemoryLimit:      conf.ExtraMemoryLimit,
 		outputLimit:           conf.OutputLimit,
 		copyOutLimit:          conf.CopyOutLimit,
@@ -244,7 +244,7 @@ func (w *worker) workDoCmd(ctx context.Context, req *Request, cpuset string) Res
 	if len(req.Cmd) == 1 {
 		rt = w.workDoSingle(ctx, req, cpuset)
 	} else {
-		rt = w.workDoGroup(ctx, req.Cmd, req.PipeMapping, cpuset)
+		rt = w.workDoGroup(ctx, req.Cmd, req.PipeMapping, cpuset, req.IdleLimit)
 	}
 	rt.RequestID = req.RequestID
 	rt.store = w.fs
@@ -262,7 +262,7 @@ func (w *worker) workDoSingle(ctx context.Context, req *Request, cpuset string) 
 		}
 	}
 	rc := req.Cmd[0]
-	c, err := w.prepareCmd(rc, make(map[string]bool), cpuset)
+	c, err := w.prepareCmd(rc, make(map[string]bool), cpuset, nil)
 	if err != nil {
 		rt.Error = err
 		return
@@ -292,7 +292,14 @@ func (w *worker) workDoSingle(ctx context.Context, req *Request, cpuset string) 
 	return
 }
 
-func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, cpuset string) (rt Response) {
+func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, cpuset string, idleLimit time.Duration) (rt Response) {
+	var idle *idleMonitor
+	if idleLimit > 0 && len(pm) > 0 {
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+		idle = newIdleMonitor(len(rc), len(pm), idleLimit, cancel)
+	}
 	var rts []Result
 	cs := make([]*envexec.Cmd, 0, len(rc))
 	pipes := make([]PipeMap, 0, len(pm))
@@ -302,7 +309,11 @@ func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, cpuset
 	}
 	pipeFileNames := preparePipeNames(pm, len(rc))
 	for i, cc := range rc {
-		c, err := w.prepareCmd(cc, pipeFileNames[i], cpuset)
+		var member *idleProcess
+		if idle != nil {
+			member = &idle.members[i]
+		}
+		c, err := w.prepareCmd(cc, pipeFileNames[i], cpuset, member)
 		if err != nil {
 			rt.Error = err
 			return
@@ -328,6 +339,9 @@ func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, cpuset
 		Cmd:          cs,
 		Pipes:        pipes,
 		NewStoreFile: w.fs.New,
+	}
+	if idle != nil {
+		g.Activity = idle.pipes
 	}
 	results, err := g.Run(ctx)
 	if err != nil {
@@ -400,7 +414,7 @@ func (w *worker) convertResult(result envexec.Result, cmd Cmd) (res Result) {
 	return res
 }
 
-func (w *worker) prepareCmd(rc Cmd, pipeFileName map[string]bool, cpuset string) (*envexec.Cmd, error) {
+func (w *worker) prepareCmd(rc Cmd, pipeFileName map[string]bool, cpuset string, idle *idleProcess) (*envexec.Cmd, error) {
 	files, err := w.prepareCmdFiles(rc.Files, pipeFileName)
 	if err != nil {
 		return nil, err
@@ -426,6 +440,7 @@ func (w *worker) prepareCmd(rc Cmd, pipeFileName map[string]bool, cpuset string)
 		tickInterval:   w.timeLimitTickInterval,
 		timeLimit:      rc.CPULimit,
 		clockTimeLimit: rc.ClockLimit,
+		idle:           idle,
 	}
 
 	timeLimit := time.Duration(rc.CPULimit)

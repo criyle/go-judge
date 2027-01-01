@@ -106,6 +106,7 @@ docker run -it --rm --privileged --shm-size=256m -p 127.0.0.1:5050:5050 --name=g
 - Time Limit Exceeded: （通常 `exitStatus` 为 `9`（超时时被 `SIGKILL` 结束））
   - 超出 `timeLimit` 时间限制
   - 或者超过 `clockLimit` 等待时间限制
+- Idleness Limit Exceeded (ILE): 整组持续空闲达到设定的 [`idleLimit`](https://docs.goj.ac/cn/api#idle-limit)，本命令因此被终止。
 - Output Limit Exceeded:
   - 超出 `pipeCollector` 限制
   - 或者超出 `-output-limit` 最大输出限制

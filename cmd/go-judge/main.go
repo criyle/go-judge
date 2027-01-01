@@ -243,7 +243,7 @@ func initMonitorHTTPServer(conf *config.Config) initFunc {
 }
 
 func requestConfig(conf *config.Config) model.RequestConfig {
-	return model.RequestConfig{SrcPrefix: conf.SrcPrefix}
+	return model.RequestConfig{SrcPrefix: conf.SrcPrefix, TickInterval: conf.TimeLimitCheckerInterval}
 }
 
 func initGRPCServer(conf *config.Config, work worker.Worker, fs filestore.FileStore) initFunc {

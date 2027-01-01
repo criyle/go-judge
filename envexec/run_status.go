@@ -35,6 +35,7 @@ const (
 	// internal error including: cgroup init failed, container failed, etc
 	StatusInternalError
 	StatusGroupCancelled
+	StatusIdlenessLimitExceeded // ILE
 )
 
 var statusToString = []string{
@@ -53,6 +54,7 @@ var statusToString = []string{
 	"Invalid Interaction",
 	"Internal Error",
 	"Group Cancelled",
+	"Idleness Limit Exceeded",
 }
 
 // stringToStatus map string to corresponding Status

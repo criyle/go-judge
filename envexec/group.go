@@ -20,6 +20,9 @@ type Group struct {
 
 	// NewStoreFile defines interface to create stored file
 	NewStoreFile NewStoreFile
+
+	// Activity optionally observes pipe traffic for the group.
+	Activity *PipeActivity
 }
 
 // PipeIndex defines the index of cmd and the fd of the that cmd
@@ -56,6 +59,10 @@ type Pipe struct {
 
 // Run starts the cmd and returns exec results
 func (r *Group) Run(ctx context.Context) ([]Result, error) {
+	if r.Activity != nil {
+		r.Activity.open()
+		defer r.Activity.close()
+	}
 	var transfers pipeTransfers
 	for _, p := range r.Pipes {
 		if p.TransferLimit > 0 {
@@ -110,7 +117,11 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 		}
 		return events[i].seq < events[j].seq
 	})
+	expiry, _ := context.Cause(ctx).(*IdleLimitError)
 	for order, event := range events {
+		if expiry != nil && expiry.cancelled(event.at, result[event.index], r.Cmd[event.index]) {
+			result[event.index].Status = StatusIdlenessLimitExceeded
+		}
 		result[event.index].ExitOrder = order + 1
 	}
 	if cause, ok := context.Cause(ctx).(*pipeOverflow); ok {

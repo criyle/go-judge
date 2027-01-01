@@ -208,6 +208,7 @@ func convertPBFileErrorType(t envexec.FileErrorType) pb.Response_FileError_Error
 
 func convertPBRequest(r *pb.Request, cfg model.RequestConfig) (req *worker.Request, err error) {
 	req = &worker.Request{
+		IdleLimit:   time.Duration(r.GetIdleLimit()),
 		RequestID:   r.GetRequestID(),
 		Cmd:         make([]worker.Cmd, 0, len(r.GetCmd())),
 		PipeMapping: make([]worker.PipeMap, len(r.GetPipeMapping())),

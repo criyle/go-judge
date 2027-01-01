@@ -20,7 +20,6 @@ import (
 
 	"github.com/criyle/go-judge/cmd/go-judge/config"
 	grpcexecutor "github.com/criyle/go-judge/cmd/go-judge/grpc_executor"
-	"github.com/criyle/go-judge/cmd/go-judge/model"
 	restexecutor "github.com/criyle/go-judge/cmd/go-judge/rest_executor"
 	"github.com/criyle/go-judge/cmd/go-judge/version"
 	wsexecutor "github.com/criyle/go-judge/cmd/go-judge/ws_executor"
@@ -71,7 +70,7 @@ func main() {
 	b, builderParam := newEnvBuilder(conf)
 	envPool := newEnvPool(b, conf.EnableMetrics)
 	prefork(envPool, conf.PreFork)
-	work := newWorker(conf, envPool, fs, builderParam)
+	work := newWorker(conf, envPool, fs)
 	work.Start()
 	logger.Info("Worker stated ",
 		zap.Int("parallelism", conf.Parallelism),
@@ -497,7 +496,7 @@ func newEnvPool(b pool.EnvBuilder, enableMetrics bool) worker.EnvironmentPool {
 	return p
 }
 
-func newWorker(conf *config.Config, envPool worker.EnvironmentPool, fs filestore.FileStore, builderParam map[string]any) worker.Worker {
+func newWorker(conf *config.Config, envPool worker.EnvironmentPool, fs filestore.FileStore) worker.Worker {
 	w := worker.New(worker.Config{
 		FileStore:             fs,
 		EnvironmentPool:       envPool,
@@ -510,7 +509,6 @@ func newWorker(conf *config.Config, envPool worker.EnvironmentPool, fs filestore
 		OpenFileLimit:         uint64(conf.OpenFileLimit),
 		ExecObserver:          execObserve,
 		CPUSets:               conf.Cpuset,
-		DisableIdleLimit:      !model.SupportsIdleLimit(builderParam),
 	})
 	if conf.EnableMetrics {
 		w = newMetricsWorker(w)
@@ -518,7 +516,7 @@ func newWorker(conf *config.Config, envPool worker.EnvironmentPool, fs filestore
 	return w
 }
 
-func generateHandleVersion(_ *config.Config, builderParam map[string]any) http.HandlerFunc {
+func generateHandleVersion(_ *config.Config, _ map[string]any) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		json.NewEncoder(w).Encode(map[string]any{
@@ -537,7 +535,6 @@ func generateHandleVersion(_ *config.Config, builderParam map[string]any) http.H
 			"fixSymlinkEscape":  true,
 			"exitOrder":         true,
 			"pipeTransferLimit": true,
-			"idleLimit":         model.SupportsIdleLimit(builderParam),
 		})
 	}
 }
@@ -557,7 +554,6 @@ func generateHandleConfig(conf *config.Config, builderParam map[string]any) http
 			"fixSymlinkEscape":  true,
 			"exitOrder":         true,
 			"pipeTransferLimit": true,
-			"idleLimit":         model.SupportsIdleLimit(builderParam),
 			"fileStorePath":     conf.Dir,
 			"runnerConfig":      builderParam,
 		})

@@ -7,30 +7,21 @@ import (
 )
 
 func TestIdleLimitPreflight(t *testing.T) {
-	w := New(Config{DisableIdleLimit: true})
+	w := New(Config{})
 	r := &Request{
-		RequestID:   "preflight",
-		IdleLimit:   time.Second,
-		Cmd:         []Cmd{{}, {}},
-		PipeMapping: []PipeMap{{In: PipeIndex{Fd: 1}}},
+		RequestID: "preflight",
+		IdleLimit: time.Second,
+		Cmd:       []Cmd{{}, {}},
 	}
-	for _, test := range []struct {
-		name string
-		out  PipeIndex
-		want error
-	}{
-		{"unavailable", PipeIndex{Index: 1}, ErrIdleLimitUnavailable},
-		{"invalid", PipeIndex{Fd: 1}, ErrInvalidIdleLimit},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			r.PipeMapping[0].Out = test.out
-			// Preflight must reject the request before accessing the queue.
-			queued := w.Submit(t.Context(), r)
-			for _, result := range []Response{queued, <-w.Execute(t.Context(), r)} {
-				if !errors.Is(result.Error, test.want) || result.RequestID != r.RequestID {
-					t.Errorf("got %v for %q, want %v for %q", result.Error, result.RequestID, test.want, r.RequestID)
-				}
-			}
-		})
+	// A missing mapping must be rejected before accessing the queue.
+	for _, result := range []Response{w.Submit(t.Context(), r), <-w.Execute(t.Context(), r)} {
+		if !errors.Is(result.Error, ErrInvalidIdleLimit) || result.RequestID != r.RequestID {
+			t.Errorf("unexpected preflight error %v for %q", result.Error, result.RequestID)
+		}
+	}
+	// A valid request must reach the queue on every platform.
+	r.PipeMapping = []PipeMap{{In: PipeIndex{Fd: 1}, Out: PipeIndex{Index: 1}}}
+	if result := w.Submit(t.Context(), r); !errors.Is(result.Error, ErrNotStarted) {
+		t.Fatalf("valid request rejected before enqueue: %v", result.Error)
 	}
 }

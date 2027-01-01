@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,7 +44,6 @@ type Config struct {
 	OpenFileLimit         uint64
 	ExecObserver          func(Response)
 	CPUSets               []string
-	DisableIdleLimit      bool
 }
 
 // Worker defines interface for executor
@@ -76,7 +74,6 @@ type worker struct {
 	copyOutLimit          envexec.Size
 	openFileLimit         uint64
 	cpuSets               []string
-	disableIdleLimit      bool
 
 	execObserver func(Response)
 
@@ -109,7 +106,6 @@ func New(conf Config) Worker {
 		copyOutLimit:          conf.CopyOutLimit,
 		openFileLimit:         conf.OpenFileLimit,
 		cpuSets:               conf.CPUSets,
-		disableIdleLimit:      conf.DisableIdleLimit,
 		execObserver:          conf.ExecObserver,
 	}
 }
@@ -139,7 +135,7 @@ func (w *worker) Submit(ctx context.Context, req *Request) Response {
 	if err := ctx.Err(); err != nil {
 		return Response{RequestID: req.RequestID, Error: err}
 	}
-	if err := req.checkIdleLimit(w); err != nil {
+	if err := req.checkIdleLimit(); err != nil {
 		return Response{RequestID: req.RequestID, Error: err}
 	}
 	job := workRequest{
@@ -187,7 +183,7 @@ func (w *worker) enqueue(job workRequest) error {
 // parallelism limit. This is intentional for interactive sessions: they must
 // remain available even while the batch queue is saturated.
 func (w *worker) Execute(ctx context.Context, req *Request) <-chan Response {
-	if err := req.checkIdleLimit(w); err != nil {
+	if err := req.checkIdleLimit(); err != nil {
 		ch := make(chan Response, 1)
 		ch <- Response{RequestID: req.RequestID, Error: err}
 		return ch
@@ -198,7 +194,7 @@ func (w *worker) Execute(ctx context.Context, req *Request) <-chan Response {
 // PrepareStream validates req before stream I/O starts and defers execution
 // until the streams are ready. The caller must not modify req after this call.
 func PrepareStream(w Worker, req *Request) (func(context.Context) <-chan Response, error) {
-	if err := req.checkIdleLimit(w); err != nil {
+	if err := req.checkIdleLimit(); err != nil {
 		return nil, err
 	}
 	execute := w.Execute
@@ -263,11 +259,6 @@ func (w *worker) loop(cpuset string) {
 			req.resultCh <- w.workDoCmd(req.Context, req.Request, cpuset)
 		}
 	}
-}
-
-// SupportsIdleLimit reports whether this worker can sample CPU usage.
-func (w *worker) SupportsIdleLimit() bool {
-	return runtime.GOOS == "linux" && !w.disableIdleLimit
 }
 
 func (w *worker) workDoCmd(ctx context.Context, req *Request, cpuset string) Response {

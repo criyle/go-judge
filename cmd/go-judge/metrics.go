@@ -267,6 +267,7 @@ func (m *metricsWorker) Describe(ch chan<- *prometheus.Desc) {
 }
 
 func newMetricsWorker(w worker.Worker) worker.Worker {
-	prometheus.MustRegister(&metricsWorker{w})
-	return w // Preserve optional worker capabilities.
+	rt := &metricsWorker{w}
+	prometheus.MustRegister(rt)
+	return rt
 }

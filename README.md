@@ -97,7 +97,9 @@ Download `go-judge-shell` from [Release](https://github.com/criyle/go-judge/rele
 
 ### Interaction idle limit
 
-When `/version` reports `idleLimit: true`, a Linux `/run` request with at least two commands and a pipe mapping can set a top-level `"idleLimit": 2000000000` (two seconds in nanoseconds). Zero or omission disables the check.
+A `/run` request with at least two commands and a pipe mapping can set a top-level `"idleLimit": 2000000000` (two seconds in nanoseconds). Zero or omission disables the check.
+
+The server checks for idleness only when it can observe both CPU usage and pipe activity. On unsupported backends, including Windows and macOS, valid requests still run with their usual CPU, wall-clock and pipe transfer limits. Clients need no capability check or retry. Invalid parameters are rejected on every backend.
 
 Linux inotify observes traffic on the original direct or proxied pipes without holding either endpoint open. The group is idle when all commands are still running, no pipe makes progress for the idle limit, and each command uses less CPU time than 1% of its observed interval (minimum threshold of 1 ms). Commands killed by the resulting group cancellation report `Idleness Limit Exceeded`. The result does not assign blame to either endpoint.
 

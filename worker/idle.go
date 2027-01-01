@@ -10,13 +10,10 @@ import (
 	"github.com/criyle/go-judge/envexec"
 )
 
-var (
-	ErrInvalidIdleLimit     = errors.New("invalid idleLimit")
-	ErrIdleLimitUnavailable = errors.New("idleLimit requires Linux cgroup CPU accounting")
-)
+var ErrInvalidIdleLimit = errors.New("invalid idleLimit")
 
-// Check the request and runtime support before enqueueing or starting stream I/O.
-func (req *Request) checkIdleLimit(w Worker) error {
+// Check the request before enqueueing or starting stream I/O.
+func (req *Request) checkIdleLimit() error {
 	if req.IdleLimit == 0 {
 		return nil
 	}
@@ -30,9 +27,6 @@ func (req *Request) checkIdleLimit(w Worker) error {
 		if p.In == p.Out {
 			return fmt.Errorf("%w: requires distinct endpoints for pipeMapping[%d]", ErrInvalidIdleLimit, i)
 		}
-	}
-	if capable, ok := w.(interface{ SupportsIdleLimit() bool }); !ok || !capable.SupportsIdleLimit() {
-		return ErrIdleLimitUnavailable
 	}
 	return nil
 }

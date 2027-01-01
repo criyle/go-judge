@@ -172,9 +172,6 @@ func (e *execServer) ExecStream(es pb.Executor_ExecStreamServer) error {
 		if cause := es.Context().Err(); cause != nil {
 			return status.FromContextError(cause).Err()
 		}
-		if errors.Is(err, worker.ErrIdleLimitUnavailable) {
-			return status.Error(codes.FailedPrecondition, err.Error())
-		}
 		if errors.Is(err, model.ErrInvalidPipeMapping) || errors.Is(err, worker.ErrInvalidIdleLimit) {
 			return status.Error(codes.InvalidArgument, err.Error())
 		}

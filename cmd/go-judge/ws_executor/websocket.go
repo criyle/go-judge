@@ -190,7 +190,7 @@ func (h *wsHandle) handleStream(w http.ResponseWriter, req *http.Request) {
 		}()
 		s := &streamWrapper{conn: conn}
 		err := stream.Start(ctx, s, h.worker, h.srcPrefix, h.logger)
-		if errors.Is(err, worker.ErrInvalidIdleLimit) || errors.Is(err, worker.ErrIdleLimitUnavailable) {
+		if errors.Is(err, worker.ErrInvalidIdleLimit) {
 			return s.Send(stream.Response{Response: &model.Response{ErrorMsg: err.Error()}})
 		}
 		return err

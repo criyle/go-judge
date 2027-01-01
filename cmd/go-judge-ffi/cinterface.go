@@ -95,7 +95,7 @@ func Init(i *C.char) C.int {
 		log.Fatalln("file store create failed", err)
 	}
 
-	b, builderParam, err := env.NewBuilder(env.Config{
+	b, _, err := env.NewBuilder(env.Config{
 		ContainerInitPath:  ip.CInitPath,
 		Parallelism:        ip.Parallelism,
 		MountConf:          ip.MountConf,
@@ -118,7 +118,6 @@ func Init(i *C.char) C.int {
 		WorkDir:               ip.Dir,
 		TimeLimitTickInterval: 100 * time.Millisecond,
 		CPUSets:               ip.CPUSet,
-		DisableIdleLimit:      !model.SupportsIdleLimit(builderParam),
 	})
 	work.Start()
 

@@ -64,8 +64,6 @@ func (e *execServer) Exec(ctx context.Context, req *pb.Request) (*pb.Response, e
 			code = codes.NotFound
 		} else if errors.Is(rt.Error, worker.ErrInvalidIdleLimit) {
 			code = codes.InvalidArgument
-		} else if errors.Is(rt.Error, worker.ErrIdleLimitUnavailable) {
-			code = codes.FailedPrecondition
 		}
 		return nil, status.Error(code, rt.Error.Error())
 	}

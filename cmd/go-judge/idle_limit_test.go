@@ -4,40 +4,25 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"testing"
 
 	"github.com/criyle/go-judge/cmd/go-judge/config"
 )
 
-func TestIdleLimitCapability(t *testing.T) {
-	for _, tc := range []struct {
-		kind        int
-		controllers []string
-		supported   bool
-	}{
-		{0, []string{"cpuacct"}, false},
-		{1, []string{"cpu"}, false},
-		{1, []string{"cpu", "cpuacct"}, true},
-		{2, nil, true},
+func TestIdleLimitNeedsNoCapabilityProbe(t *testing.T) {
+	conf := &config.Config{}
+	for path, handler := range map[string]http.HandlerFunc{
+		"/version": generateHandleVersion(conf, nil),
+		"/config":  generateHandleConfig(conf, nil),
 	} {
-		param := map[string]any{"cgroupType": tc.kind, "cgroupControllers": tc.controllers}
-		conf := &config.Config{}
-		router := http.NewServeMux()
-		router.HandleFunc("/version", generateHandleVersion(conf, param))
-		router.HandleFunc("/config", generateHandleConfig(conf, param))
-		for _, path := range []string{"/version", "/config"} {
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-			var response struct {
-				IdleLimit *bool `json:"idleLimit"`
-			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
-				t.Fatal(err)
-			}
-			if response.IdleLimit == nil || *response.IdleLimit != (runtime.GOOS == "linux" && tc.supported) {
-				t.Errorf("%s, %v: unexpected capability %s", path, param, rec.Body)
-			}
+		rec := httptest.NewRecorder()
+		handler(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := fields["idleLimit"]; ok {
+			t.Errorf("%s still advertises an idleLimit capability", path)
 		}
 	}
 }

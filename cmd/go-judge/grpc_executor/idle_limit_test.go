@@ -69,7 +69,7 @@ func (s *idleExecStream) Send(*pb.StreamResponse) error {
 }
 
 func TestExecStreamRejectsIdleLimitBeforeIO(t *testing.T) {
-	w := worker.New(worker.Config{DisableIdleLimit: true, Parallelism: 1, EnvironmentPool: pool.NewPool(nil)})
+	w := worker.New(worker.Config{Parallelism: 1, EnvironmentPool: pool.NewPool(nil)})
 	w.Start()
 	defer w.Shutdown()
 	server := New(w, nil, nil, zap.NewNop())
@@ -86,10 +86,8 @@ func TestExecStreamRejectsIdleLimitBeforeIO(t *testing.T) {
 		want      codes.Code
 	}{
 		{"overflow", math.MaxInt64 + 1, pipe, true, codes.InvalidArgument},
-		{"missing pipe", 1, nil, false, codes.InvalidArgument},
-		{"identical endpoints", 1, same, true, codes.InvalidArgument},
-		{"disabled", 1, pipe, false, codes.FailedPrecondition},
-		{"disabled with output", 1, pipe, true, codes.FailedPrecondition},
+		{"missing pipe", uint64(time.Second), nil, false, codes.InvalidArgument},
+		{"identical endpoints", uint64(time.Second), same, true, codes.InvalidArgument},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := pb.Request_builder{Cmd: []*pb.Request_CmdType{{}, {}}, IdleLimit: tc.limit}.Build()

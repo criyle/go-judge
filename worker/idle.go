@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/criyle/go-judge/envexec"
@@ -40,7 +41,7 @@ type idleMonitor struct {
 	reports      int
 	limit        time.Duration
 	cancel       context.CancelCauseFunc
-	stopped      bool
+	stopped      atomic.Bool
 }
 
 type idleProcess struct {
@@ -70,7 +71,7 @@ func newIdleMonitor(n, pipes int, limit time.Duration, cancel context.CancelCaus
 func (p *idleProcess) stop() {
 	m := p.group
 	m.mu.Lock()
-	m.stopped = true
+	m.stopped.Store(true)
 	m.mu.Unlock()
 }
 
@@ -100,13 +101,17 @@ func (p *idleProcess) schedulerDelay() time.Duration {
 
 func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now time.Time) {
 	m := p.group
+	if m.stopped.Load() {
+		return
+	}
 	var delay time.Duration
 	if usage.TimeValid {
 		delay = p.schedulerDelay()
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.stopped {
+	// A peer can exit while the pressure counter is read outside the lock.
+	if m.stopped.Load() {
 		return
 	}
 	if !usage.TimeValid {
@@ -150,7 +155,7 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 	if m.pipes != nil {
 		changed, valid := m.pipes.Sample()
 		if !valid {
-			m.stopped = true
+			m.stopped.Store(true)
 			return
 		}
 		if changed && now.After(m.lastActivity) {
@@ -180,7 +185,7 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 		}
 	}
 	if end.Sub(start) >= m.limit {
-		m.stopped = true
+		m.stopped.Store(true)
 		m.cancel(envexec.NewIdleLimitError())
 	}
 }

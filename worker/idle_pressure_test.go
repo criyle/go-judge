@@ -87,6 +87,25 @@ func TestIdleLimitShortWindowAfterActivity(t *testing.T) {
 	}
 }
 
+func TestIdleLimitStopsSamplingPressure(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	m := newIdleMonitor(2, 0, defaultTickInterval, cancel)
+	calls := 0
+	m.members[0].cpuWait = func() (time.Duration, error) {
+		calls++
+		return 0, nil
+	}
+	at := time.Now()
+	usage := envexec.Usage{TimeValid: true}
+	m.members[0].observe(nil, usage, at)
+	m.members[1].stop()
+	m.members[0].observe(nil, usage, at.Add(defaultTickInterval))
+	if calls != 1 || ctx.Err() != nil {
+		t.Fatalf("pressure reads=%d, cancellation=%v", calls, ctx.Err())
+	}
+}
+
 func TestIdleLimitMissingPressure(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)

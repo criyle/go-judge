@@ -10,8 +10,8 @@ import (
 // default tick interval 100 ms
 const defaultTickInterval = 100 * time.Millisecond
 
-// effectiveTickInterval resolves the zero value used by embedded workers and servers.
-func effectiveTickInterval(interval time.Duration) time.Duration {
+// EffectiveTickInterval resolves the zero value used by embedded workers and servers.
+func EffectiveTickInterval(interval time.Duration) time.Duration {
 	if interval == 0 {
 		return defaultTickInterval
 	}

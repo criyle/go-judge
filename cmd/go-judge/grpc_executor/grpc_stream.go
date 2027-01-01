@@ -6,7 +6,6 @@ import (
 	"github.com/criyle/go-judge/cmd/go-judge/model"
 	"github.com/criyle/go-judge/cmd/go-judge/stream"
 	"github.com/criyle/go-judge/pb"
-	"github.com/criyle/go-judge/worker"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -172,7 +171,7 @@ func (e *execServer) ExecStream(es pb.Executor_ExecStreamServer) error {
 		if cause := es.Context().Err(); cause != nil {
 			return status.FromContextError(cause).Err()
 		}
-		if errors.Is(err, model.ErrInvalidPipeMapping) || errors.Is(err, worker.ErrInvalidIdleLimit) {
+		if errors.Is(err, model.ErrInvalidArgument) {
 			return status.Error(codes.InvalidArgument, err.Error())
 		}
 		return status.Error(codes.Internal, err.Error())

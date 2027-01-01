@@ -100,7 +100,7 @@ func New(conf Config) Worker {
 		envPool:               conf.EnvironmentPool,
 		parallelism:           conf.Parallelism,
 		workDir:               conf.WorkDir,
-		timeLimitTickInterval: effectiveTickInterval(conf.TimeLimitTickInterval),
+		timeLimitTickInterval: EffectiveTickInterval(conf.TimeLimitTickInterval),
 		extraMemoryLimit:      conf.ExtraMemoryLimit,
 		outputLimit:           conf.OutputLimit,
 		copyOutLimit:          conf.CopyOutLimit,
@@ -133,9 +133,6 @@ func (w *worker) Start() {
 // queued. Once dequeued the caller must collect any output from the worker.
 func (w *worker) Submit(ctx context.Context, req *Request) Response {
 	if err := ctx.Err(); err != nil {
-		return Response{RequestID: req.RequestID, Error: err}
-	}
-	if err := req.ValidateIdleLimit(w.timeLimitTickInterval); err != nil {
 		return Response{RequestID: req.RequestID, Error: err}
 	}
 	job := workRequest{
@@ -184,10 +181,6 @@ func (w *worker) enqueue(job workRequest) error {
 // remain available even while the batch queue is saturated.
 func (w *worker) Execute(ctx context.Context, req *Request) <-chan Response {
 	ch := make(chan Response, 1)
-	if err := req.ValidateIdleLimit(w.timeLimitTickInterval); err != nil {
-		ch <- Response{RequestID: req.RequestID, Error: err}
-		return ch
-	}
 	w.stateMu.RLock()
 	defer w.stateMu.RUnlock()
 	select {
@@ -301,7 +294,7 @@ func (w *worker) workDoSingle(ctx context.Context, req *Request, cpuset string) 
 
 func (w *worker) workDoGroup(ctx context.Context, rc []Cmd, pm []PipeMap, cpuset string, idleLimit time.Duration) (rt Response) {
 	var idle *idleMonitor
-	if idleLimit > 0 {
+	if idleLimit > 0 && len(pm) > 0 {
 		var cancel context.CancelCauseFunc
 		ctx, cancel = context.WithCancelCause(ctx)
 		defer cancel(nil)

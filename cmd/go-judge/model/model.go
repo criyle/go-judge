@@ -215,9 +215,8 @@ func ConvertResponse(r worker.Response, mmap bool) (Response, error) {
 	return ret, nil
 }
 
-// ErrInvalidPipeMapping distinguishes invalid pipe configuration from unrelated
-// stream conversion failures, which retain their existing transport status.
-var ErrInvalidPipeMapping = errors.New("invalid pipe mapping")
+// ErrInvalidArgument identifies request validation errors.
+var ErrInvalidArgument = errors.New("invalid argument")
 
 // ValidatePipeMapping checks group endpoints and any per-pipe transfer limit.
 func ValidatePipeMapping(p worker.PipeMap, i, commands int) error {
@@ -226,7 +225,7 @@ func ValidatePipeMapping(p worker.PipeMap, i, commands int) error {
 	}
 	// A single command ignores mappings unless a transfer limit is requested.
 	if commands > 1 && p.In == p.Out {
-		return fmt.Errorf("%w: pipeMapping[%d] requires distinct endpoints", ErrInvalidPipeMapping, i)
+		return fmt.Errorf("%w: pipeMapping[%d] requires distinct endpoints", ErrInvalidArgument, i)
 	}
 	return nil
 }
@@ -237,11 +236,11 @@ func ValidateTransferLimit(p worker.PipeMap, i, commands int) error {
 		return nil
 	}
 	if commands < 2 || p.In == p.Out {
-		return fmt.Errorf("%w: pipeMapping[%d] transferLimit requires two commands and distinct endpoints", ErrInvalidPipeMapping, i)
+		return fmt.Errorf("%w: pipeMapping[%d] transferLimit requires two commands and distinct endpoints", ErrInvalidArgument, i)
 	}
 	for _, end := range [...]worker.PipeIndex{p.In, p.Out} {
 		if end.Index < 0 || end.Index >= commands || end.Fd < 0 {
-			return fmt.Errorf("%w: pipeMapping[%d] endpoint %d/%d", ErrInvalidPipeMapping, i, end.Index, end.Fd)
+			return fmt.Errorf("%w: pipeMapping[%d] endpoint %d/%d", ErrInvalidArgument, i, end.Index, end.Fd)
 		}
 	}
 	return nil
@@ -251,6 +250,23 @@ func ValidateTransferLimit(p worker.PipeMap, i, commands int) error {
 type RequestConfig struct {
 	SrcPrefix    []string
 	TickInterval time.Duration // zero selects the worker default
+}
+
+func (cfg RequestConfig) validateIdleLimit(req *worker.Request) error {
+	if req.IdleLimit == 0 {
+		return nil
+	}
+	if req.IdleLimit < 0 {
+		return fmt.Errorf("%w: idleLimit exceeds maximum duration", ErrInvalidArgument)
+	}
+	interval := worker.EffectiveTickInterval(cfg.TickInterval)
+	if req.IdleLimit < interval {
+		return fmt.Errorf("%w: idleLimit must be zero or at least %s", ErrInvalidArgument, interval)
+	}
+	if len(req.Cmd) < 2 || len(req.PipeMapping) == 0 {
+		return fmt.Errorf("%w: idleLimit requires at least two commands and a pipe mapping", ErrInvalidArgument)
+	}
+	return nil
 }
 
 // ConvertRequest converts and validates a JSON request.
@@ -281,7 +297,7 @@ func (cfg RequestConfig) ValidateRequest(req *worker.Request) (*worker.Request, 
 			return nil, err
 		}
 	}
-	if err := req.ValidateIdleLimit(cfg.TickInterval); err != nil {
+	if err := cfg.validateIdleLimit(req); err != nil {
 		return nil, err
 	}
 	return req, nil

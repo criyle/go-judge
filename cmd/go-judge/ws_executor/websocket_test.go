@@ -92,6 +92,21 @@ func TestWebSocketCancellation(t *testing.T) {
 					if err := c.ReadJSON(&reply); err != nil || reply.RequestID != "two" || !strings.Contains(reply.ErrorMsg, "invalid pipe mapping") {
 						t.Fatalf("invalid mapping reply: %+v %v", reply, err)
 					}
+					for _, limit := range []string{"-1", "0.5", "18446744073709551616", `"bad"`} {
+						data := []byte(`{"idleLimit":` + limit + `,"requestId":"three"}`)
+						if err := c.WriteMessage(kind, data); err != nil {
+							t.Fatal(err)
+						}
+						var got model.Response
+						if err := c.ReadJSON(&got); err != nil || got.RequestID != "three" || !strings.Contains(got.ErrorMsg, "invalid idleLimit") {
+							t.Fatalf("idleLimit %s reply: %+v %v", limit, got, err)
+						}
+					}
+					select {
+					case id := <-w.stopped:
+						t.Fatalf("unrelated request %q canceled", id)
+					default:
+					}
 				}
 				if disconnect {
 					c.Close()

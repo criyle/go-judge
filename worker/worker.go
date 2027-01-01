@@ -202,6 +202,10 @@ func (w *worker) Execute(ctx context.Context, req *Request) <-chan Response {
 	return ch
 }
 
+func (w *worker) TimeLimitTickInterval() time.Duration {
+	return w.timeLimitTickInterval
+}
+
 func (w *worker) Stat() Stat {
 	w.stateMu.RLock()
 	defer w.stateMu.RUnlock()

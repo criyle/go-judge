@@ -69,15 +69,20 @@ var (
 	errFirstMustBeExec = errors.New("the first stream request must be exec request")
 )
 
-// Start runs one interactive command group with the worker's configured tick interval.
+// Start runs one interactive command group. Workers with a custom interval
+// must expose TimeLimitTickInterval() time.Duration for idleLimit preflight.
 // The transport must unblock Recv when Start returns.
-func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []string, tickInterval time.Duration, logger *zap.Logger) error {
+func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []string, logger *zap.Logger) error {
 	req, err := s.Recv()
 	if err != nil {
 		return err
 	}
 	if req.Request == nil {
 		return errFirstMustBeExec
+	}
+	var tickInterval time.Duration
+	if cfg, ok := w.(interface{ TimeLimitTickInterval() time.Duration }); ok && req.Request.IdleLimit != 0 {
+		tickInterval = cfg.TimeLimitTickInterval()
 	}
 	done := make(chan struct{})
 	rq, streamIn, streamOut, err := convertStreamRequest(req.Request, srcPrefix, tickInterval, done)

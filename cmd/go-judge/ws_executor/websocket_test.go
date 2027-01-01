@@ -58,7 +58,7 @@ func TestWebSocketCancellation(t *testing.T) {
 			t.Run(path+"/"+name, func(t *testing.T) {
 				w := &blockingWorker{started: make(chan string, 2), stopped: make(chan string, 2)}
 				mux := http.NewServeMux()
-				New(w, nil, 0, zap.NewNop()).Register(mux)
+				New(w, nil, zap.NewNop()).Register(mux)
 				returned := make(chan struct{})
 				srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 					defer close(returned)
@@ -154,7 +154,7 @@ func TestCancelReservesRequestID(t *testing.T) {
 func TestWebSocketOverloadStillAcceptsCancel(t *testing.T) {
 	w := &blockingWorker{started: make(chan string, maxPendingRequests+1), stopped: make(chan string, maxPendingRequests+1)}
 	mux := http.NewServeMux()
-	New(w, nil, 0, zap.NewNop()).Register(mux)
+	New(w, nil, zap.NewNop()).Register(mux)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	c, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws", nil)

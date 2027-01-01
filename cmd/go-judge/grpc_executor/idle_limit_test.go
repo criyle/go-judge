@@ -73,7 +73,7 @@ func TestExecStreamRejectsIdleLimitBeforeIO(t *testing.T) {
 	w := worker.New(worker.Config{TimeLimitTickInterval: interval, Parallelism: 1, EnvironmentPool: pool.NewPool(nil)})
 	w.Start()
 	defer w.Shutdown()
-	server := New(w, nil, nil, interval, zap.NewNop())
+	server := New(w, nil, nil, zap.NewNop())
 	pipe := pb.Request_PipeMap_builder{
 		In:  pb.Request_PipeMap_PipeIndex_builder{Fd: 2}.Build(),
 		Out: pb.Request_PipeMap_PipeIndex_builder{Index: 1}.Build(),

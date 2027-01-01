@@ -17,7 +17,7 @@ import (
 
 func TestStreamRejectsIdleLimit(t *testing.T) {
 	router := http.NewServeMux()
-	New(worker.New(worker.Config{}), nil, 0, zap.NewNop()).Register(router)
+	New(worker.New(worker.Config{}), nil, zap.NewNop()).Register(router)
 	server := httptest.NewServer(router)
 	defer server.Close()
 

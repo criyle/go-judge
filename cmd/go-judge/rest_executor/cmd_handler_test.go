@@ -34,7 +34,7 @@ func (m *mockWorker) Submit(_ context.Context, req *worker.Request) worker.Respo
 
 func TestHandleRunPipeLimits(t *testing.T) {
 	router := http.NewServeMux()
-	NewCmdHandle(&mockWorker{}, nil, zaptest.NewLogger(t)).Register(router)
+	NewCmdHandle(&mockWorker{}, model.RequestConfig{}, zaptest.NewLogger(t)).Register(router)
 	for _, tc := range []struct {
 		body string
 		want int
@@ -62,7 +62,7 @@ func TestHandleRunPipeLimits(t *testing.T) {
 
 func TestHandleRunMissingFileReturnsNotFound(t *testing.T) {
 	router := http.NewServeMux()
-	cmdHandle := NewCmdHandle(&mockWorker{}, nil, zaptest.NewLogger(t))
+	cmdHandle := NewCmdHandle(&mockWorker{}, model.RequestConfig{}, zaptest.NewLogger(t))
 	cmdHandle.Register(router)
 
 	src := filepath.Join(t.TempDir(), "missing.txt")
@@ -85,7 +85,7 @@ func TestHandleRunMissingFileReturnsNotFound(t *testing.T) {
 
 func TestHandleRunOtherWorkerErrorReturnsInternalServerError(t *testing.T) {
 	router := http.NewServeMux()
-	cmdHandle := NewCmdHandle(&mockWorker{Error: fmt.Errorf("container unavailable")}, nil, zaptest.NewLogger(t))
+	cmdHandle := NewCmdHandle(&mockWorker{Error: fmt.Errorf("container unavailable")}, model.RequestConfig{}, zaptest.NewLogger(t))
 	cmdHandle.Register(router)
 
 	req := httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader([]byte(`{"cmd":[{"args":["/bin/true"]}]}`)))
@@ -164,7 +164,7 @@ func TestHandleRun(t *testing.T) {
 	// Create a logger
 	logger := zaptest.NewLogger(t)
 	// Create a new command handle
-	cmdHandle := NewCmdHandle(mockWorker, nil, logger)
+	cmdHandle := NewCmdHandle(mockWorker, model.RequestConfig{}, logger)
 	cmdHandle.Register(router)
 
 	// Create a test request
@@ -254,7 +254,7 @@ func TestCancelQueuedRun(t *testing.T) {
 	defer cancel()
 	w := queuedWorker{submitted: make(chan struct{})}
 	mux := http.NewServeMux()
-	NewCmdHandle(w, nil, zaptest.NewLogger(t)).Register(mux)
+	NewCmdHandle(w, model.RequestConfig{}, zaptest.NewLogger(t)).Register(mux)
 	req := httptest.NewRequestWithContext(ctx, "POST", "/run", bytes.NewBufferString(`{"cmd":[{"args":["/bin/true"]}]}`))
 	done := make(chan struct{})
 	go func() { defer close(done); mux.ServeHTTP(httptest.NewRecorder(), req) }()

@@ -43,7 +43,7 @@ var (
 	fs   filestore.FileStore
 	work worker.Worker
 
-	srcPrefix []string
+	requestConfig model.RequestConfig
 )
 
 func newFileStore(dir string) (filestore.FileStore, error) {
@@ -87,7 +87,7 @@ func Init(i *C.char) C.int {
 		ip.CPUCfsPeriod = 100 * time.Millisecond
 	}
 
-	srcPrefix = strings.Split(ip.SrcPrefix, ",")
+	requestConfig = model.RequestConfig{SrcPrefix: strings.Split(ip.SrcPrefix, ","), TickInterval: 100 * time.Millisecond}
 
 	var err error
 	fs, err = newFileStore(ip.Dir)
@@ -116,7 +116,7 @@ func Init(i *C.char) C.int {
 		EnvironmentPool:       envPool,
 		Parallelism:           ip.Parallelism,
 		WorkDir:               ip.Dir,
-		TimeLimitTickInterval: 100 * time.Millisecond,
+		TimeLimitTickInterval: requestConfig.TickInterval,
 		CPUSets:               ip.CPUSet,
 	})
 	work.Start()
@@ -135,7 +135,7 @@ func Exec(e *C.char) *C.char {
 	if err := json.NewDecoder(bytes.NewBufferString(es)).Decode(&req); err != nil {
 		return nil
 	}
-	r, err := model.ConvertRequest(&req, srcPrefix)
+	r, err := model.ConvertRequest(&req, requestConfig)
 	if err != nil {
 		return nil
 	}

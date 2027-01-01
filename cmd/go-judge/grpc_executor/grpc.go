@@ -20,11 +20,11 @@ import (
 )
 
 // New creates grpc executor server
-func New(worker worker.Worker, fs filestore.FileStore, srcPrefix []string, logger *zap.Logger) pb.ExecutorServer {
+func New(worker worker.Worker, fs filestore.FileStore, cfg model.RequestConfig, logger *zap.Logger) pb.ExecutorServer {
 	return &execServer{
 		worker:    worker,
 		fs:        fs,
-		srcPrefix: srcPrefix,
+		reqConfig: cfg,
 		logger:    logger,
 	}
 }
@@ -33,12 +33,12 @@ type execServer struct {
 	pb.UnimplementedExecutorServer
 	worker    worker.Worker
 	fs        filestore.FileStore
-	srcPrefix []string
+	reqConfig model.RequestConfig
 	logger    *zap.Logger
 }
 
 func (e *execServer) Exec(ctx context.Context, req *pb.Request) (*pb.Response, error) {
-	r, err := convertPBRequest(req, e.srcPrefix)
+	r, err := convertPBRequest(req, e.reqConfig)
 	if err != nil {
 		code := codes.InvalidArgument
 		if errors.Is(err, worker.ErrFileNotFound) {
@@ -62,8 +62,6 @@ func (e *execServer) Exec(ctx context.Context, req *pb.Request) (*pb.Response, e
 		code := codes.Internal
 		if errors.Is(rt.Error, worker.ErrFileNotFound) {
 			code = codes.NotFound
-		} else if errors.Is(rt.Error, worker.ErrInvalidIdleLimit) {
-			code = codes.InvalidArgument
 		}
 		return nil, status.Error(code, rt.Error.Error())
 	}
@@ -208,7 +206,7 @@ func convertPBFileErrorType(t envexec.FileErrorType) pb.Response_FileError_Error
 	}
 }
 
-func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, err error) {
+func convertPBRequest(r *pb.Request, cfg model.RequestConfig) (req *worker.Request, err error) {
 	req = &worker.Request{
 		IdleLimit:   time.Duration(r.GetIdleLimit()),
 		RequestID:   r.GetRequestID(),
@@ -216,7 +214,7 @@ func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, e
 		PipeMapping: make([]worker.PipeMap, len(r.GetPipeMapping())),
 	}
 	for _, c := range r.GetCmd() {
-		cm, err := convertPBCmd(c, srcPrefix)
+		cm, err := convertPBCmd(c, cfg.SrcPrefix)
 		if err != nil {
 			return nil, err
 		}
@@ -224,11 +222,8 @@ func convertPBRequest(r *pb.Request, srcPrefix []string) (req *worker.Request, e
 	}
 	for i, p := range r.GetPipeMapping() {
 		req.PipeMapping[i] = convertPBPipeMap(p)
-		if err := model.ValidatePipeMapping(req.PipeMapping[i], i, len(req.Cmd)); err != nil {
-			return nil, err
-		}
 	}
-	return req, nil
+	return cfg.ValidateRequest(req)
 }
 
 func convertPBPipeMap(p *pb.Request_PipeMap) worker.PipeMap {

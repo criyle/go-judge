@@ -26,14 +26,14 @@ func TestPipeTransferLimit(t *testing.T) {
 			t.Fatalf("incorrect pipe limits: %+v, %v", r, err)
 		}
 	}
-	check(model.ConvertRequest(&req, nil))
+	check(model.ConvertRequest(&req, model.RequestConfig{}))
 	p := pb.Request_PipeMap_builder{
 		Out: pb.Request_PipeMap_PipeIndex_builder{Index: 1}.Build(),
 		Max: 3, TransferLimit: 9,
 	}.Build()
 	rpc := pb.Request_builder{Cmd: []*pb.Request_CmdType{{}, {}}, PipeMapping: []*pb.Request_PipeMap{p}}.Build()
-	check(convertPBRequest(rpc, nil))
-	check(model.ConvertRequest(convertPBStreamRequest(rpc), nil))
+	check(convertPBRequest(rpc, model.RequestConfig{}))
+	check(model.ConvertRequest(convertPBStreamRequest(rpc), model.RequestConfig{}))
 }
 
 func TestDisableZeroCopyWithoutTransferLimit(t *testing.T) {
@@ -43,7 +43,7 @@ func TestDisableZeroCopyWithoutTransferLimit(t *testing.T) {
 			Proxy: true, DisableZeroCopy: disable,
 		}.Build()
 		req := pb.Request_builder{Cmd: []*pb.Request_CmdType{{}, {}}, PipeMapping: []*pb.Request_PipeMap{pipe}}.Build()
-		got, err := convertPBRequest(req, nil)
+		got, err := convertPBRequest(req, model.RequestConfig{})
 		if err != nil {
 			t.Fatal(err)
 		}

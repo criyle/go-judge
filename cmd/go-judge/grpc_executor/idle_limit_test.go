@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/criyle/go-judge/cmd/go-judge/model"
-	"github.com/criyle/go-judge/env/pool"
 	"github.com/criyle/go-judge/envexec"
 	"github.com/criyle/go-judge/pb"
 	"github.com/criyle/go-judge/worker"
@@ -31,7 +30,8 @@ func TestIdleLimit(t *testing.T) {
 			t.Fatalf("incorrect idle limit: %+v, %v", r, err)
 		}
 	}
-	check(model.ConvertRequest(&req, nil))
+	cfg := model.RequestConfig{TickInterval: 5 * time.Millisecond}
+	check(model.ConvertRequest(&req, cfg))
 	pipe := pb.Request_PipeMap_builder{
 		In:  pb.Request_PipeMap_PipeIndex_builder{Fd: 1}.Build(),
 		Out: pb.Request_PipeMap_PipeIndex_builder{Index: 1}.Build(),
@@ -41,8 +41,8 @@ func TestIdleLimit(t *testing.T) {
 		PipeMapping: []*pb.Request_PipeMap{pipe},
 		IdleLimit:   5000000,
 	}.Build()
-	check(convertPBRequest(rpc, nil))
-	check(model.ConvertRequest(convertPBStreamRequest(rpc), nil))
+	check(convertPBRequest(rpc, cfg))
+	check(model.ConvertRequest(convertPBStreamRequest(rpc), cfg))
 }
 
 type idleExecStream struct {
@@ -69,11 +69,8 @@ func (s *idleExecStream) Send(*pb.StreamResponse) error {
 }
 
 func TestExecStreamRejectsIdleLimitBeforeIO(t *testing.T) {
-	const interval = 250 * time.Millisecond
-	w := worker.New(worker.Config{TimeLimitTickInterval: interval, Parallelism: 1, EnvironmentPool: pool.NewPool(nil)})
-	w.Start()
-	defer w.Shutdown()
-	server := New(w, nil, nil, zap.NewNop())
+	cfg := model.RequestConfig{TickInterval: 250 * time.Millisecond}
+	server := New(nil, nil, cfg, zap.NewNop())
 	pipe := pb.Request_PipeMap_builder{
 		In:  pb.Request_PipeMap_PipeIndex_builder{Fd: 2}.Build(),
 		Out: pb.Request_PipeMap_PipeIndex_builder{Index: 1}.Build(),
@@ -86,7 +83,7 @@ func TestExecStreamRejectsIdleLimitBeforeIO(t *testing.T) {
 		streamOut bool
 		want      codes.Code
 	}{
-		{"below custom interval", uint64(interval - 1), pipe, true, codes.InvalidArgument},
+		{"below custom interval", uint64(cfg.TickInterval - 1), pipe, true, codes.InvalidArgument},
 		{"overflow", math.MaxInt64 + 1, pipe, true, codes.InvalidArgument},
 		{"missing pipe", uint64(time.Second), nil, false, codes.InvalidArgument},
 		{"identical endpoints", uint64(time.Second), same, true, codes.InvalidArgument},

@@ -267,7 +267,7 @@ func (m *metricsWorker) Describe(ch chan<- *prometheus.Desc) {
 }
 
 func newMetricsWorker(w worker.Worker) worker.Worker {
-	prometheus.MustRegister(&metricsWorker{w})
-	// Preserve optional worker methods used by stream preflight.
-	return w
+	rt := &metricsWorker{w}
+	prometheus.MustRegister(rt)
+	return rt
 }

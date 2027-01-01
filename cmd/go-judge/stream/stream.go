@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"sync"
-	"time"
 
 	"github.com/criyle/go-judge/cmd/go-judge/model"
 	"github.com/criyle/go-judge/envexec"
@@ -69,10 +68,8 @@ var (
 	errFirstMustBeExec = errors.New("the first stream request must be exec request")
 )
 
-// Start runs one interactive command group. Workers with a custom interval
-// must expose TimeLimitTickInterval() time.Duration for idleLimit preflight.
-// The transport must unblock Recv when Start returns.
-func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []string, logger *zap.Logger) error {
+// Start runs one interactive command group. The transport must unblock Recv when Start returns.
+func Start(baseCtx context.Context, s Stream, w worker.Worker, cfg model.RequestConfig, logger *zap.Logger) error {
 	req, err := s.Recv()
 	if err != nil {
 		return err
@@ -80,12 +77,8 @@ func Start(baseCtx context.Context, s Stream, w worker.Worker, srcPrefix []strin
 	if req.Request == nil {
 		return errFirstMustBeExec
 	}
-	var tickInterval time.Duration
-	if cfg, ok := w.(interface{ TimeLimitTickInterval() time.Duration }); ok && req.Request.IdleLimit != 0 {
-		tickInterval = cfg.TimeLimitTickInterval()
-	}
 	done := make(chan struct{})
-	rq, streamIn, streamOut, err := convertStreamRequest(req.Request, srcPrefix, tickInterval, done)
+	rq, streamIn, streamOut, err := convertStreamRequest(req.Request, cfg, done)
 	if err != nil {
 		return fmt.Errorf("convert exec request: %w", err)
 	}
@@ -208,7 +201,7 @@ func sendLoop(ctx context.Context, s Stream, outCh <-chan *OutputResponse, rtCh 
 	return result, nil
 }
 
-func convertStreamRequest(m *model.Request, srcPrefix []string, tickInterval time.Duration, done <-chan struct{}) (req *worker.Request, streamIn []*fileStreamIn, streamOut []*fileStreamOut, err error) {
+func convertStreamRequest(m *model.Request, cfg model.RequestConfig, done <-chan struct{}) (req *worker.Request, streamIn []*fileStreamIn, streamOut []*fileStreamOut, err error) {
 	type cmdStream struct {
 		index int
 		fd    int
@@ -245,11 +238,8 @@ func convertStreamRequest(m *model.Request, srcPrefix []string, tickInterval tim
 			}
 		}
 	}
-	req, err = model.ConvertRequest(m, srcPrefix)
+	req, err = model.ConvertRequest(m, cfg)
 	if err != nil {
-		return
-	}
-	if err = req.ValidateIdleLimit(tickInterval); err != nil {
 		return
 	}
 	for _, f := range streams {

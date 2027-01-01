@@ -102,11 +102,12 @@ func TestPipeTransferLimit(t *testing.T) {
 }
 
 func TestPipeTransferSetupFailure(t *testing.T) {
-	dir := t.TempDir()
 	p := Pipe{Out: PipeIndex{Index: 1}, TransferLimit: 4, Name: "capture"}
+	q := Pipe{In: PipeIndex{Fd: 1}, Out: PipeIndex{Index: 1, Fd: 1}, Proxy: true, Name: "proxy"}
+	dir := t.TempDir()
 	g := Group{
-		Cmd:          []*Cmd{{}, {}},
-		Pipes:        []Pipe{p, p}, // The second pipe reuses both descriptors.
+		Cmd:          []*Cmd{{Files: []File{nil, nil, NewFileCollector("out", 8, true)}}, {}},
+		Pipes:        []Pipe{p, q, p}, // The third pipe reuses both descriptors.
 		NewStoreFile: func() (*os.File, error) { return os.CreateTemp(dir, "out") },
 	}
 	if _, err := g.Run(t.Context()); err == nil {
@@ -114,6 +115,19 @@ func TestPipeTransferSetupFailure(t *testing.T) {
 	}
 	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
 		t.Fatalf("leaked capture after setup error: %v, %v", files, err)
+	}
+}
+
+func TestPartialCommandSetupFailure(t *testing.T) {
+	dir := t.TempDir()
+	c := &Cmd{Files: []File{NewFileCollector("out", 8, true), NewFileInput(dir + "/missing")}}
+	if _, _, err := prepareCmdFd(c, len(c.Files), func() (*os.File, error) {
+		return os.CreateTemp(dir, "out")
+	}); err == nil {
+		t.Fatal("expected missing input error")
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatalf("leaked partial capture: %v, %v", files, err)
 	}
 }
 

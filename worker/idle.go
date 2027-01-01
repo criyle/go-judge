@@ -52,7 +52,6 @@ type idleProcess struct {
 	sampled  time.Time
 	reported bool
 	cpuWait  func() (time.Duration, error)
-	waitAt   time.Time
 	waited   time.Duration
 }
 
@@ -82,13 +81,12 @@ func (p *idleProcess) cpuActive(cpu time.Duration, now time.Time) bool {
 	return cpu-p.cpu >= max(budget, now.Sub(p.since)/100) || cpu-p.lastCPU >= budget
 }
 
-// Sample outside the group lock. A peer or pipe can reset the group window
-// at the end of any round, so keep the counter for each quiet tick.
-func (p *idleProcess) schedulerDelay(usage envexec.Usage, now time.Time) time.Duration {
-	if p.cpuWait == nil || !usage.TimeValid || (!p.since.IsZero() && p.cpuActive(usage.Time, now)) {
+// Sample outside the lock, including on CPU-active ticks. Any tick can
+// start a new group window and must establish its own pressure baseline.
+func (p *idleProcess) schedulerDelay() time.Duration {
+	if p.cpuWait == nil {
 		return 0
 	}
-	baseline := p.since.IsZero() || p.waitAt.Before(p.since)
 	total, err := p.cpuWait()
 	if err != nil {
 		// CPU pressure is optional, including on cgroup v1.
@@ -96,19 +94,16 @@ func (p *idleProcess) schedulerDelay(usage envexec.Usage, now time.Time) time.Du
 		return 0
 	}
 	delay := total - p.waited
-	p.waited, p.waitAt = total, now
-	// After CPU activity the very next tick may already span the whole
-	// limit. In that case allow for stalls since the previous reading,
-	// capped at the length of this quiet interval.
-	if delay < 0 || p.since.IsZero() || (baseline && now.Sub(p.since) < p.group.limit) {
-		return 0
-	}
-	return min(delay, now.Sub(p.since))
+	p.waited = total
+	return max(0, delay)
 }
 
 func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now time.Time) {
 	m := p.group
-	delay := p.schedulerDelay(usage, now)
+	var delay time.Duration
+	if usage.TimeValid {
+		delay = p.schedulerDelay()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.stopped {
@@ -124,15 +119,17 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 	case p.since.IsZero() || usage.Time < p.lastCPU:
 		p.since, p.cpu = now, usage.Time
 	case p.since.Before(m.lastActivity) && usage.Time == p.cpu:
-		// Only charge stalls overlapping the new common window.
-		p.since = m.lastActivity.Add(min(delay, max(0, now.Sub(m.lastActivity))))
+		p.since = m.lastActivity
 	case p.since.Before(m.lastActivity):
 		p.since, p.cpu = now, usage.Time
 	case p.cpuActive(usage.Time, now):
 		m.lastActivity = now
 		p.since, p.cpu = now, usage.Time
-	default:
-		p.since = p.since.Add(delay)
+	}
+	// Only charge stalls overlapping the new common window. When this
+	// sample itself starts the window, its preceding stalls are excluded.
+	if delay > 0 && now.After(p.since) {
+		p.since = p.since.Add(min(delay, now.Sub(p.since)))
 	}
 	p.done, p.sampled, p.lastCPU = done, now, usage.Time
 

@@ -22,6 +22,9 @@ func TestIdleLimitPressureAcrossActivity(t *testing.T) {
 		{"pipe", "pipe", 1, 2},
 		{"pipe long window", "pipe", 5, 2},
 		{"wait before pipe", "pipe", 5, 1},
+		{"self", "self", 1, 2},
+		{"self long window", "self", 5, 2},
+		{"wait before own activity", "self", 5, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, first := range []int{0, 1} {
@@ -46,7 +49,7 @@ func TestIdleLimitPressureAcrossActivity(t *testing.T) {
 					}
 					for _, j := range []int{first, 1 - first} {
 						u := envexec.Usage{TimeValid: true}
-						if tc.activity == "peer" && j == 1 && i > 0 {
+						if i > 0 && (tc.activity == "peer" && j == 1 || tc.activity == "self" && j == 0) {
 							u.Time = 2 * time.Millisecond * time.Duration(tc.limit)
 						}
 						m.members[j].observe(nil, u, at)

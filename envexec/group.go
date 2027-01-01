@@ -76,7 +76,6 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 	fds, pipeToCollect, err := prepareFds(r, r.NewStoreFile, &transfers)
 	if err != nil {
 		transfers.Wait()
-		closePipes(transfers.collectors)
 		return nil, err
 	}
 
@@ -136,8 +135,7 @@ func (r *Group) Run(ctx context.Context) ([]Result, error) {
 
 type pipeTransfers struct {
 	sync.WaitGroup
-	cancel     context.CancelCauseFunc
-	collectors []pipeCollector
+	cancel context.CancelCauseFunc
 }
 
 type pipeOverflow struct {

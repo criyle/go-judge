@@ -160,10 +160,7 @@ func prepareCmdFdNoTty(c *Cmd, count int, newFileStore NewStoreFile) (f []*os.Fi
 	defer func() {
 		if err != nil {
 			closeFiles(files...)
-			for _, p := range pipeToCollect {
-				<-p.done
-				p.buffer.Close()
-			}
+			discardCollectors(pipeToCollect)
 			for _, res := range batchMap {
 				if res.writePart != nil {
 					res.writePart.Close()
@@ -315,6 +312,17 @@ func prepareCmdFdNoTty(c *Cmd, count int, newFileStore NewStoreFile) (f []*os.Fi
 	return files, pipeToCollect, nil
 }
 
+// Close the writers before waiting. Only storage buffers belong to the executor.
+func discardCollectors(collectors []pipeCollector) {
+	for _, pc := range collectors {
+		<-pc.done
+		pc.buffer.Close()
+		if pc.storage {
+			os.Remove(pc.buffer.Name())
+		}
+	}
+}
+
 // prepareFd returns fds, pipeToCollect fileToClose, error
 func prepareFds(r *Group, newStoreFile NewStoreFile, transfers *pipeTransfers) (f [][]*os.File, p [][]pipeCollector, err error) {
 	// prepare fd count
@@ -333,18 +341,8 @@ func prepareFds(r *Group, newStoreFile NewStoreFile, transfers *pipeTransfers) (
 			for _, fs := range files {
 				closeFiles(fs...)
 			}
-			if r.Activity != nil {
-				// Discard both command and relay captures on setup failure.
-				transfers.collectors = nil
-				for _, collectors := range pipeToCollect {
-					for _, pc := range collectors {
-						<-pc.done
-						pc.buffer.Close()
-						if pc.storage {
-							os.Remove(pc.buffer.Name())
-						}
-					}
-				}
+			for _, collectors := range pipeToCollect {
+				discardCollectors(collectors)
 			}
 		}
 	}()
@@ -374,9 +372,6 @@ func prepareFds(r *Group, newStoreFile NewStoreFile, transfers *pipeTransfers) (
 
 		if pc != nil {
 			pipeToCollect[p.In.Index] = append(pipeToCollect[p.In.Index], *pc)
-			if p.TransferLimit > 0 {
-				transfers.collectors = append(transfers.collectors, *pc)
-			}
 		}
 	}
 

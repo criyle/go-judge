@@ -99,20 +99,6 @@ docker run -it --rm --privileged --shm-size=256m -p 127.0.0.1:5050:5050 --name=g
 
 从 [Release](https://github.com/criyle/go-judge/releases) 下载 `go-judge-shell` 。运行将连接本地 `go-judge` 沙箱服务并开启一个容器内的终端用于调试。
 
-### 交互空闲限制
-
-可在 `/run` 请求顶层设置 `"idleLimit": 2000000000`（2 秒，单位为纳秒）。请求须包含至少两个命令及一条管道映射。省略或设为零时关闭。
-
-服务端仅在能同时观测 CPU 用量和管道活动时判定空闲。Windows、macOS 等暂不支持的环境仍按原有 CPU、实际运行时间和管道传输量限制执行有效请求，客户端无需探测或重试。所有环境均拒绝非法参数。
-
-启用后，通过 Linux inotify 监测原有直连或代理管道的读写，不额外持有管道端点。只有整组进程均存活、管道持续没有进展，且每个进程在整个空闲时段消耗的 CPU 时间均低于实际观测时长的 1%（阈值最小为 1 毫秒）时，才会触发空闲超限。此时取消整组，因取消而终止的进程返回 `Idleness Limit Exceeded`。该结果无法判定哪一方应负责。
-
-如能读取 cgroup v2 的 `cpu.pressure`，空闲时长会扣除可运行线程等待 CPU 调度的时间。缺少此统计时，持续计算但分到的 CPU 时间过少的程序可能被判为空闲。后台线程的 CPU 消耗也计入阈值，即使主线程已阻塞，程序仍可能达到时间上限。
-
-非零的 `idleLimit` 至少为一个 CPU 采样周期（`-time-limit-checker-interval`，默认或设为零时为 100 毫秒）。每个命令以首次有效的 CPU 采样为起点。只有**所有命令连续空闲的观测窗口重叠满指定时长**，才会触发 ILE。进程启动到首次采样之间的时间不计入空闲时长。
-
-例如，采样周期和空闲时限均为 100 毫秒，两个命令从启动起就一直阻塞。如果两者都在第 100、200 毫秒采样，第 200 毫秒即可触发 ILE。如果第二个命令每次晚 1 毫秒采样，到第 201 毫秒时共同观测时长只有 99 毫秒，要等到下一轮收齐样本的第 301 毫秒才能触发 ILE。较短的实际运行时间限制可能先触发。任一命令退出后停止空闲检测。
-
 ### /run 接口返回状态
 
 - Accepted: 程序在资源限制内正常退出
@@ -120,6 +106,7 @@ docker run -it --rm --privileged --shm-size=256m -p 127.0.0.1:5050:5050 --name=g
 - Time Limit Exceeded: （通常 `exitStatus` 为 `9`（超时时被 `SIGKILL` 结束））
   - 超出 `timeLimit` 时间限制
   - 或者超过 `clockLimit` 等待时间限制
+- Idleness Limit Exceeded (ILE): 整组持续空闲达到设定的 [`idleLimit`](https://docs.goj.ac/cn/api#idle-limit)，本命令因此被终止。
 - Output Limit Exceeded:
   - 超出 `pipeCollector` 限制
   - 或者超出 `-output-limit` 最大输出限制

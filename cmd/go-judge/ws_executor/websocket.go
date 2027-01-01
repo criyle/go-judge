@@ -2,7 +2,6 @@ package wsexecutor
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -55,7 +54,6 @@ type wsHandle struct {
 type wsRequest struct {
 	model.Request
 	CancelRequestID string `json:"cancelRequestId"`
-	decodeErr       error
 }
 
 func (h *wsHandle) Register(r *http.ServeMux) {
@@ -95,14 +93,9 @@ func readRequests(ctx context.Context, conn *websocket.Conn, requests chan<- wsR
 	for {
 		var req wsRequest
 		if err := conn.ReadJSON(&req); err != nil {
-			var typeErr *json.UnmarshalTypeError
-			if !errors.As(err, &typeErr) || (typeErr.Field != "Request.idleLimit" && typeErr.Field != "idleLimit") {
-				cancel(err)
-				conn.Close()
-				return
-			}
-			// A field type error leaves the frame consumed and requestId decoded.
-			req.decodeErr = worker.ErrInvalidIdleLimit
+			cancel(err)
+			conn.Close()
+			return
 		}
 		select {
 		case <-ctx.Done():
@@ -131,23 +124,11 @@ func (h *wsHandle) runWS(base context.Context, conn *websocket.Conn) error {
 				return err
 			}
 		case req := <-requests:
-			if req.decodeErr != nil {
-				if err := writeResult(conn, worker.Response{RequestID: req.RequestID, Error: req.decodeErr}); err != nil {
-					return err
-				}
-				continue
-			}
 			if req.CancelRequestID != "" {
 				pending.Cancel(req.CancelRequestID)
 				continue
 			}
 			r, err := model.ConvertRequest(&req.Request, h.srcPrefix)
-			if errors.Is(err, model.ErrInvalidPipeMapping) {
-				if err := writeResult(conn, worker.Response{RequestID: req.RequestID, Error: err}); err != nil {
-					return err
-				}
-				continue
-			}
 			if err != nil {
 				return err
 			}
@@ -207,12 +188,7 @@ func (h *wsHandle) handleStream(w http.ResponseWriter, req *http.Request) {
 				}
 			}
 		}()
-		s := &streamWrapper{conn: conn}
-		err := stream.Start(ctx, s, h.worker, h.srcPrefix, h.logger)
-		if errors.Is(err, worker.ErrInvalidIdleLimit) || errors.Is(err, model.ErrInvalidPipeMapping) {
-			return s.Send(stream.Response{Response: &model.Response{ErrorMsg: err.Error()}})
-		}
-		return err
+		return stream.Start(ctx, &streamWrapper{conn: conn}, h.worker, h.srcPrefix, h.logger)
 	})
 }
 

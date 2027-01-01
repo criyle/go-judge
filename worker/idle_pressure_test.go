@@ -10,6 +10,60 @@ import (
 	"github.com/criyle/go-judge/envexec"
 )
 
+func TestIdleLimitPressureAcrossActivity(t *testing.T) {
+	const tick = 100 * time.Millisecond
+	for _, tc := range []struct {
+		name            string
+		activity        string
+		limit, waitTick int
+	}{
+		{"peer", "peer", 1, 2},
+		{"peer long window", "peer", 5, 2},
+		{"pipe", "pipe", 1, 2},
+		{"pipe long window", "pipe", 5, 2},
+		{"wait before pipe", "pipe", 5, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, first := range []int{0, 1} {
+				ctx, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+				m := newIdleMonitor(2, 0, time.Duration(tc.limit)*tick, cancel)
+				var wait time.Duration
+				m.members[0].cpuWait = func() (time.Duration, error) { return wait, nil }
+				start := time.Now()
+				want := 1 + tc.limit
+				if tc.waitTick > 1 {
+					want++
+				}
+				for i := 0; i <= want; i++ {
+					at := start.Add(time.Duration(i) * tick)
+					if tc.activity == "pipe" && i == 0 {
+						// The first round must finish before the pipe event.
+						at = at.Add(time.Millisecond)
+					}
+					if i == tc.waitTick {
+						wait = tick
+					}
+					for _, j := range []int{first, 1 - first} {
+						u := envexec.Usage{TimeValid: true}
+						if tc.activity == "peer" && j == 1 && i > 0 {
+							u.Time = 2 * time.Millisecond * time.Duration(tc.limit)
+						}
+						m.members[j].observe(nil, u, at)
+					}
+					if tc.activity == "pipe" && i == 1 {
+						m.lastActivity = at
+					}
+					if idleCancelled(ctx) != (i == want) {
+						t.Errorf("first=%d tick=%d cancelled=%v, want first cancellation at %d", first, i, ctx.Err(), want)
+						break
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestIdleLimitShortWindowAfterActivity(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)

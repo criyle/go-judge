@@ -82,16 +82,13 @@ func (p *idleProcess) cpuActive(cpu time.Duration, now time.Time) bool {
 	return cpu-p.cpu >= max(budget, now.Sub(p.since)/100) || cpu-p.lastCPU >= budget
 }
 
-// Read the scheduler's stall counter outside the group lock, at the start
-// of a quiet interval and again when the interval could trigger cancellation.
+// Sample outside the group lock. A peer or pipe can reset the group window
+// at the end of any round, so keep the counter for each quiet tick.
 func (p *idleProcess) schedulerDelay(usage envexec.Usage, now time.Time) time.Duration {
 	if p.cpuWait == nil || !usage.TimeValid || (!p.since.IsZero() && p.cpuActive(usage.Time, now)) {
 		return 0
 	}
 	baseline := p.since.IsZero() || p.waitAt.Before(p.since)
-	if !baseline && now.Sub(p.since) < p.group.limit {
-		return 0
-	}
 	total, err := p.cpuWait()
 	if err != nil {
 		// CPU pressure is optional, including on cgroup v1.
@@ -127,7 +124,8 @@ func (p *idleProcess) observe(done <-chan struct{}, usage envexec.Usage, now tim
 	case p.since.IsZero() || usage.Time < p.lastCPU:
 		p.since, p.cpu = now, usage.Time
 	case p.since.Before(m.lastActivity) && usage.Time == p.cpu:
-		p.since = m.lastActivity
+		// Only charge stalls overlapping the new common window.
+		p.since = m.lastActivity.Add(min(delay, max(0, now.Sub(m.lastActivity))))
 	case p.since.Before(m.lastActivity):
 		p.since, p.cpu = now, usage.Time
 	case p.cpuActive(usage.Time, now):
